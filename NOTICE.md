@@ -28,7 +28,7 @@ Installed into the APK at build time (Chaquopy `pip` block in
 |---|---|---|
 | [requests](https://requests.readthedocs.io/) | Apache-2.0 | |
 | [httpx](https://www.python-httpx.org/) | BSD-3-Clause | |
-| [aiohttp](https://docs.aiohttp.org/) | Apache-2.0 | Pinned to 3.10.10 (the version with a cp313 arm64 wheel in Chaquopy's index); its native dependencies (multidict, yarl, frozenlist, …) carry their own licenses — audit the full set before F-Droid. |
+| [aiohttp](https://docs.aiohttp.org/) | Apache-2.0 | Pinned to 3.10.10 on Python 3.13 builds and 3.9.1 on Python 3.11 builds (the versions whose native dependencies have Chaquopy Android wheels for each Python); its native dependencies (multidict, yarl, frozenlist, …) carry their own licenses — audit the full set before F-Droid. |
 | [python-telegram-bot](https://python-telegram-bot.org/) | **LGPL-3.0** | ⚠️ Copyleft — note this one. Bundling an LGPL-3.0 library in an MIT-licensed app is generally workable (the library stays under LGPL-3.0 and users must be able to relink/replace it), but it needs an explicit compliance audit before F-Droid submission, including how the bundled copy can be replaced. |
 | [beautifulsoup4](https://www.crummy.com/software/BeautifulSoup/) | MIT | |
 | [python-dotenv](https://github.com/theskumar/python-dotenv) | BSD-3-Clause | |

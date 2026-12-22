@@ -617,10 +617,10 @@ public final class RowEditor {
             // so a validation error keeps the form (and input) open.
             builder.setPositiveButton(insert ? "Insert" : "Save", null);
         }
-        AlertDialog form = builder.show();
-        formDialog[0] = form;
+        AlertDialog dialog = builder.show();
+        formDialog[0] = dialog;
         if (!viewOnly) {
-            form.getButton(AlertDialog.BUTTON_POSITIVE)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                     .setOnClickListener(v -> {
                         Map<String, DbManager.Cell> values;
                         try {
@@ -630,7 +630,7 @@ public final class RowEditor {
                                     null, null);
                             return;
                         }
-                        form.dismiss();
+                        dialog.dismiss();
                         if (insert) {
                             gateWrite("insert the row", () -> {
                                 long id = DbManager.insertRow(

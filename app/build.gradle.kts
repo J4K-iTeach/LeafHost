@@ -143,20 +143,28 @@ chaquopy {
         pip {
             install("requests")
             install("httpx>=0.27,<0.29")
-            // aiohttp 3.10.10 has Chaquopy wheels for cp311 (all four ABIs)
-            // and cp313 (arm64-v8a/x86_64) - verified on chaquo.com/pypi-13.1.
-            // Its native deps on cp311 only have older wheels there
-            // (multidict 5.1.0, yarl 1.9.3, frozenlist 1.4.0; all inside
-            // aiohttp 3.10.10's version ranges), so pin them on 3.11 to
-            // stop the resolver chasing newer sdists with no Android wheel.
-            // propcache/aiohappyeyeballs/aiosignal/attrs are pure-Python
-            // wheels from PyPI on every variant.
+            // aiohttp version differs by Python (verified on
+            // chaquo.com/pypi-13.1, 2026-12-22):
+            // - Python 3.13 (arm64-v8a/x86_64): aiohttp 3.10.10, cp313
+            //   wheels exist and its deps resolve (yarl>=1.12 etc.).
+            // - Python 3.11 (armeabi-v7a/x86/universal): the newest cp311
+            //   native dep wheels there are multidict 5.1.0, yarl 1.9.3,
+            //   frozenlist 1.4.0 (all four ABIs). aiohttp 3.10.10 requires
+            //   yarl>=1.12, which has NO cp311 wheel, so it cannot resolve
+            //   on 3.11 (CI ResolutionImpossible). aiohttp 3.9.1 requires
+            //   yarl<2.0,>=1.0, multidict<7.0,>=4.5, frozenlist>=1.1.1 -
+            //   all satisfied by those pins - and has cp311 wheels for
+            //   all four ABIs, so 3.11 variants bundle aiohttp 3.9.1.
+            // Remaining deps (aiosignal/attrs, plus propcache/
+            // aiohappyeyeballs on 3.10.10) are pure-Python PyPI wheels.
             if (leafhostPython == "3.11") {
                 install("multidict==5.1.0")
                 install("yarl==1.9.3")
                 install("frozenlist==1.4.0")
+                install("aiohttp==3.9.1")
+            } else {
+                install("aiohttp==3.10.10")
             }
-            install("aiohttp==3.10.10")
             install("python-telegram-bot")
             install("beautifulsoup4")
             install("python-dotenv")

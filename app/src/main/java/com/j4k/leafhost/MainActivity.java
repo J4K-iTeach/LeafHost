@@ -2979,7 +2979,7 @@ public class MainActivity extends Activity {
                     if (cc.moveToFirst()) count = cc.getLong(0);
                     cc.close();
                 } catch (Exception ignored) {}
-                LinearLayout tRow = infoLine(table,
+                View tRow = infoLine(table,
                         count < 0 ? "row count unavailable" : count + " rows");
                 // leafhost_meta opens read-only in the row editor;
                 // clear/delete stay blocked for protected tables.
