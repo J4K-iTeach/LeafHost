@@ -1,137 +1,308 @@
-# LeafHost
+<p align="center">
+  <img src="docs/assets/banner.png" alt="LeafHost banner" width="100%">
+</p>
 
-**Local bot hosting on your phone.** Telegram and Discord bots run on your
-own device using its CPU, RAM, storage and internet — no cloud hosting bill.
+<h1 align="center">LeafHost</h1>
 
-Powered by J4K iTeach, Inc.
+<p align="center">
+  <a href="https://github.com/J4K-iTeach/LeafHost/releases/tag/leafhost-latest"><img src="https://img.shields.io/badge/release-leafhost--latest-brightgreen" alt="GitHub release: leafhost-latest"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/Android-8%2B%20(API%2026)-green" alt="Android 8+ (API 26)">
+  <img src="https://img.shields.io/badge/ABI-arm64--v8a-lightgrey" alt="arm64-v8a only">
+  <img src="https://img.shields.io/badge/version-0.3.2%20BETA-orange" alt="Version 0.3.2 BETA">
+</p>
 
-## V0.3.2 features
+<p align="center"><strong>Run Telegram and Discord bots on your own phone — no cloud hosting bill, no login.</strong></p>
 
-- **Home dashboard** — real RAM / storage / battery, running bots, live logs preview
-- **My Bots** — real bot avatars, RUNNING/STOPPED + uptime, start/stop/restart
-- **Languages actually used for Telegram/Discord bots** — Python 3.13,
-  Node.js 18 JavaScript, and TypeScript (transpiled on-device with bundled
-  Sucrase). Java dex jars (`classes.dex`) run; PHP/Go are detected/imported
-  with a clear runtime-module-coming state (not faked)
-- **Templates** — Telegram/Discord/Echo/Blank in Python and Node.js, plus
-  Telegram TypeScript (all stdlib/fetch, no packages needed)
-- **Python pip** — bundled at build time: requests, httpx, aiohttp,
-  python-telegram-bot, beautifulsoup4, python-dotenv, schedule. Plus an
-  in-app pip installer (bot > Pkgs tab): quick-install chips, any
-  pure-Python package from PyPI (`name`, `name==1.2.3`, `name>=1.0`),
-  requirements.txt install, installed list + uninstall, SHA-256 verified,
-  per-bot `.leafhost-packages/` on `sys.path`
-- **Import / export** — import `.py/.js/.ts/.php/.go/.jar` or `.zip`
-  (entry-file detection incl. `package.json`), duplicate, delete, export `.zip`
-- **Code editor** — edit the bot's main file in-app, save / save+restart
-- **Env secrets** — `KEY=VALUE` editor, app-private storage, masked in logs
-- **Live Logs** — per-bot + All, timestamps, colored INFO/OK/MSG/DB/WARN/ERROR,
-  auto-scroll, pause, search, copy, share, clear, capped buffer + file rotation
-- **Local database** — per-bot SQLite, table list + row counts, read-only
-  SELECT console, export `.db`
-- **Stable runtime** — foreground service, cooperative stop, crash capture,
-  auto-restart with backoff, optional keep-awake and auto-start after reboot,
-  battery-optimization exemption shortcut, force-restart engine
-- **npm packages (Node/TypeScript)** — in-app installer like pip: quick chips
-  (telegraf, discord.js, axios, ws, dotenv, node-telegram-bot-api),
-  `name@range` semver, recursive dependencies, integrity verification,
-  `package.json` install button, uninstall; native-addon packages fail clearly
-- **Maven jars (Java)** — `group:artifact:version` from Maven Central into
-  `libs/`, SHA-1 verified; dex jars join the classpath, plain JVM jars are
-  reported as needing d8 conversion. PHP (Composer) / Go (modules) show a
-  clear runtime-module state in the same Pkgs tab until those runtimes land
-- **No login** — LeafHost ID (device identity) in Settings, copyable
-- **Two-APK architecture** — this is the public **user** APK only: it has no
-  Owner/Moderator panel, no role unlock and no moderation credential.
-  Moderation (users/activity/bot-file review, warn, temporary suspend,
-  permanent ban/unban, Moderator management, audit log) lives in a separate
-  **private LeafHost Admin app** for the Owner/Moderators, talking to a
-  private relay; neither is ever in this public repo. This app's user-side
-  relay sync registers its LeafHost ID, uploads disclosed activity metadata
-  and the bot list (name/language/running), applies its own
-  active/warned/suspended/banned status, and uploads flagged bot files for
-  review (env/secrets and installed packages always excluded, size-capped).
-  Until the relay is deployed (`Identity.RELAY_URL` empty) sync is an
-  offline no-op and the app runs fully local (contract: docs/RELAY_API.md)
-- **Disclosed activity log** — metadata only, viewable/exportable in
-  Settings; Owner/Moderator review of metadata and reported bot files (in
-  the separate private LeafHost Admin app) is disclosed in Privacy/Terms
-  and accepted on first run; env secrets never uploaded. TLS + at-rest
-  encryption on the relay; not E2E-private from platform moderation
-  (stated honestly)
-- **Backup survives uninstall** — auto/manual backup of bot code + manifests
-  to a user-chosen folder (SAF, persisted permission), restore offer on
-  reinstall; env excluded by default; factory reset wipes it
-- **Permissions onboarding** — notifications, battery unrestricted,
-  foreground service, backup folder, boot auto-start, with status + Allow
-- **More** — bot search/sort, per-bot storage usage, scheduled restart,
-  log-flood resource guard, ban/suspension enforcement screen with appeal
-- **Settings** — dark/light theme (same layout), update checker, About,
-  Privacy / Terms / Acceptable Use, first-run consent
+LeafHost is a local bot-hosting app for Android. Your bots run on your
+device, using its CPU, RAM, storage, battery and internet connection, instead
+of a rented server. Create a bot from a template or import your own code,
+install packages in-app, press **Start**, and watch live logs — all on the
+phone in your hand.
 
-## Tech
+> [!WARNING]
+> **BETA — V0.3.2**
+>
+> - LeafHost is in beta. Expect rough edges and please report bugs with your
+>   device model, Android version and the bot's log output.
+> - **Phone test pending:** the current build still needs confirmation on the
+>   maintainer's Samsung A05. Do not treat a successful CI build as proof it
+>   runs correctly on a real device yet.
+> - **Relay not connected:** the moderation relay is not deployed yet
+>   (`RELAY_URL` is empty), so relay sync is an offline no-op and the app
+>   currently runs fully local. See [Privacy and moderation](#privacy-and-moderation).
 
-- Native Java Android Views (no Compose, no WebView)
-- Chaquopy 17.2.0, embedded Python 3.13, bundled bot packages via build-time pip (about +5-8 MB APK)
-- nodejs-mobile v18.20.4 `libnode.so` (~62 MB arm64, downloaded + SHA-256
-  verified in CI, never committed), JNI bridge, Node in a separate `:node`
-  foreground-service process, file-based IPC for logs/state, Sucrase 3.35.1
-  (MIT, bundled) for TypeScript
-- `arm64-v8a` only, minSdk 26 (Android 8+), compileSdk 37, Java 17
-- Python bots run in threads inside one embedded CPython interpreter;
-  Node/TypeScript bots run in a supervisor inside the `:node` process
-  (Node starts once per process; force-stop restarts that process)
+## Why LeafHost?
 
-## Honest limits
+| | Cloud hosting | LeafHost (on your phone) |
+|---|---|---|
+| Cost | Monthly server / hosting bill | Free — uses the phone you already own |
+| Account | Sign-up, login, billing details | No login; a local LeafHost ID only |
+| Setup | SSH, panels, deploy pipelines | Install the APK, pick a template, press Start |
+| Your tokens | Stored on someone else's server | Stay in app-private storage on your phone |
+| Uptime | 24/7, independent of your phone | Only while your phone is on and online |
+| Resources | Fixed plan limits | Your phone's CPU, RAM and storage |
+| Best for | Production bots that must never sleep | Personal, learning and small community bots |
 
-- Bots stop if the phone is off, out of battery, offline, or Android kills
-  the app. Foreground service + battery exemption reduce this; they do not
-  remove it. LeafHost is not 24/7 cloud hosting.
-- Stop is cooperative: templates check `LEAFHOST_STOP`. Code that ignores it
-  keeps its thread until it returns or you use Force Restart Engine.
-- Discord gateway bots: install `discord.js`/`ws` in the bot Pkgs tab
-  (pure-JS). Native npm addons (.node) cannot build on the phone.
-- Python runtime pip installs pure-Python wheels only. Native-only packages
-  cannot be installed at runtime on Android and must be bundled at build
-  time. Known cases: aiogram (native pydantic-core, no Chaquopy wheel yet)
-  cannot run; discord.py installs without its native voice helper
-  (audioop-lts), so text bots work and voice does not; Pyrogram/Telethon
-  install pure-Python without crypto speedups (slower).
-- PHP/Go runtime modules, the private relay server and the private
-  LeafHost Admin app are later phases; until the relay is connected the
-  user-side sync is an offline no-op. Plain JVM jars cannot run on
-  Android; Java bots must be dex jars (`classes.dex`).
-- No login. Activity metadata is logged and, once the relay is connected,
-  reviewable by the Owner/Moderators as disclosed. Code and env secrets
-  stay on the phone; reported bot files can be uploaded for review
-  (env/secrets excluded). See PRIVACY.md.
+### Honest limits: this is not 24/7 hosting
 
-## Bot code contract
+LeafHost does **not** make your phone a data centre. Bots stop if the phone
+is switched off, out of battery, offline, in deep sleep, or if Android kills
+the app. A foreground service, battery-optimization exemption, keep-awake and
+auto-restart options reduce interruptions — they do not remove them. If your
+bot must answer at 3 a.m. while your phone is off, use cloud hosting. If you
+want a free, private, always-with-you host for personal bots, LeafHost is
+built for you.
 
-Python templates get `LEAFHOST_STOP`, `LEAFHOST_BOT_DIR`, `BOT_ENV`.
-Node/TypeScript templates get `leafhost.env(key)`, `leafhost.shouldStop()`,
-`leafhost.botDir`. Print/log lines starting with `OK `, `MSG `, `WARN `,
-`DB `, `ERROR ` or `INFO ` for colored live-log levels. Never hardcode
-tokens; use the Env tab.
+## Features
 
-## Language table
-
-| Language | Status |
+| Area | What you get |
 |---|---|
-| Python 3.13 `.py` | Runs locally, pip bundled + in-app installer |
-| JavaScript (Node.js 18) `.js` | Runs locally, npm installer |
-| TypeScript `.ts` | Runs locally (Sucrase transpile), npm installer |
-| Java dex jar `.jar` | Runs (`classes.dex`, entry `Main`), Maven libs |
-| PHP `.php` | Import/detect, Composer + runtime module coming |
-| Go `.go` | Import/detect, Go modules + runtime coming |
+| Dashboard | Real RAM / storage / battery readings, running-bot count, live-log preview |
+| My Bots | Real bot avatars, RUNNING/STOPPED status with uptime, start / stop / restart, search and sort, per-bot storage usage |
+| Templates | Telegram, Discord, Echo and Blank templates in Python and Node.js, plus a Telegram TypeScript template — stdlib/`fetch` only, no packages needed to start |
+| Import / export | Import `.py`, `.js`, `.ts`, `.php`, `.go`, `.jar` or `.zip` (with entry-file detection, including `package.json`); duplicate, delete and export a bot as `.zip` |
+| Code editor | Edit the bot's main file in-app, then Save or Save + Restart |
+| Env editor | `KEY=VALUE` secrets editor in app-private storage; values are masked in logs |
+| Live logs | Per-bot and All views, timestamps, coloured INFO/OK/MSG/DB/WARN/ERROR levels, auto-scroll, pause, search, copy, share, clear, capped buffer with file rotation |
+| Local database | Per-bot SQLite database, table list with row counts, read-only SELECT console, export `.db` |
+| Runtime stability | Foreground service, cooperative stop, crash capture, auto-restart with backoff, scheduled restart, log-flood resource guard, optional keep-awake and auto-start after reboot, force-restart engine |
+| Backup | Auto/manual backup of bot code and manifests to a folder you choose (Storage Access Framework, persisted permission). The backup **survives uninstall** and restore is offered on reinstall. Env secrets are excluded by default, and a factory reset wipes the backup folder too |
+| Permissions onboarding | Guided setup for notifications, battery **unrestricted**, foreground service, backup folder and boot auto-start, each with live status and an Allow action |
+| No login | No account, no password. A copyable LeafHost ID (device identity) lives in Settings |
+| Settings | Dark/light theme with the same layout, update checker, About, Privacy / Terms / Acceptable Use, first-run consent |
 
-## Build
+## Languages
 
-GitHub Actions workflow `.github/workflows/build-leafhost.yml` builds a debug
-APK (JDK 17 + Python 3.13 + Gradle 9.3.1 + NDK/CMake + verified libnode download) and publishes it to the
-`leafhost-latest` release. Before a public release, add a permanent signing
-key via GitHub Secrets so updates install over previous versions.
+| Language | Status | How it runs |
+|---|---|---|
+| Python 3.13 (`.py`) | ✅ Runs | Embedded CPython via Chaquopy; bots run in threads inside one interpreter |
+| JavaScript — Node.js 18 (`.js`) | ✅ Runs | `libnode` (nodejs-mobile) in a separate `:node` foreground-service process, supervised with file-based IPC for logs/state |
+| TypeScript (`.ts`) | ✅ Runs | Transpiled on-device with bundled Sucrase, then run by Node.js as above |
+| Java dex jar (`.jar`) | ✅ Runs | Dex jars (`classes.dex`, entry class `Main`) join the app classpath. Plain JVM jars cannot run on Android and are reported as needing `d8` conversion |
+| PHP (`.php`) | 🚧 Detection only | Import and detection work; the runtime module is coming. **Not faked** — PHP code does not execute yet |
+| Go (`.go`) | 🚧 Detection only | Import and detection work; the runtime module is coming. **Not faked** — Go code does not execute yet |
+
+## Package installers
+
+Each bot has a **Pkgs** tab with an in-app installer for its language:
+
+| Ecosystem | Source | Verification | Notes |
+|---|---|---|---|
+| Python — pip | PyPI | SHA-256 checked against PyPI metadata | Quick-install chips, any pure-Python package (`name`, `name==1.2.3`, `name>=1.0`), `requirements.txt` install, installed list and uninstall; packages land in the bot's `.leafhost-packages/` on `sys.path` |
+| Node / TypeScript — npm | npm registry | Registry integrity hash verified | Quick chips (telegraf, discord.js, axios, ws, dotenv, node-telegram-bot-api), `name@range` semver, **recursive dependencies**, one-tap `package.json` install, uninstall |
+| Java — Maven | Maven Central | SHA-1 verified | `group:artifact:version` jars into `libs/`; dex jars join the classpath, plain JVM jars are flagged as needing `d8` |
+| PHP — Composer / Go modules | — | — | Detection and a clear runtime-module-coming state in the same Pkgs tab until those runtimes land; nothing is silently faked |
+
+### Bundled Python packages
+
+These ship inside the APK (installed at build time), so common bots work
+with no download at all:
+
+`requests` · `httpx` · `aiohttp` · `python-telegram-bot` · `beautifulsoup4` ·
+`python-dotenv` · `schedule`
+
+### Package limits (stated plainly)
+
+- **aiogram cannot run** — it needs the native `pydantic-core` module and
+  there is no Chaquopy Android wheel for it yet.
+- **discord.py is text-only** — it installs without its native voice helper
+  (`audioop-lts`), so text bots work and voice does not.
+- **Native npm addons cannot build on the phone** — packages with `.node`
+  binaries fail clearly instead of pretending to install. Pure-JS packages
+  such as `discord.js` and `ws` work.
+- Runtime pip installs **pure-Python wheels only**; native-only Python
+  packages must be bundled at build time. Pyrogram/Telethon install
+  pure-Python without crypto speedups, so they run slower.
+
+## Install
+
+1. Open the latest release:
+   **https://github.com/J4K-iTeach/LeafHost/releases/tag/leafhost-latest**
+2. Download `LeafHost.apk` and install it (allow "install unknown apps" for
+   your browser/file manager when Android asks).
+3. **Upgrading from an old debug-signed build?** Uninstall the old LeafHost
+   once first — Android refuses to install over an app signed with a
+   different key. Your SAF backup folder survives uninstall, and LeafHost
+   offers to restore from it on first launch.
+4. From V0.3.2 onward, builds use a **permanent signing key**, so future
+   updates install over the previous version with no uninstall needed.
+
+Requirements: Android 8.0+ (API 26) on a 64-bit ARM phone (`arm64-v8a` only —
+Python 3.13 and `libnode` are 64-bit here).
+
+## Quick start: your first bot
+
+1. **Create** — tap **+ New Bot** and pick a template (for example
+   *Telegram — Python*), or import your own `.py` / `.js` / `.ts` file or zip.
+2. **Get a token** — message [@BotFather](https://t.me/BotFather) on
+   Telegram, send `/newbot`, and copy the bot token it gives you. (For
+   Discord, create an application in the Discord Developer Portal and copy
+   its bot token.)
+3. **Set the token** — open your bot's **Env** tab and add
+   `BOT_TOKEN=<your token>`. Never hardcode tokens in code; env values stay
+   in app-private storage and are masked in logs.
+4. **Install packages (optional)** — open the **Pkgs** tab to add pip/npm
+   packages, or install everything from `requirements.txt` / `package.json`
+   in one tap. The bundled packages and templates need no install.
+5. **Start** — press **Start** on the bot. The foreground-service
+   notification confirms it is running.
+6. **Watch logs** — open **Logs** to see live output, errors and messages.
+   Send your bot a message in Telegram/Discord and watch it arrive.
+7. **Keep it alive** — finish the permissions onboarding: allow
+   notifications and set battery usage to **unrestricted** so Android does
+   not kill LeafHost in the background. Then pick a **backup folder** so
+   your bots survive an uninstall/reinstall.
+
+### Bot code contract
+
+Python templates receive `LEAFHOST_STOP`, `LEAFHOST_BOT_DIR` and `BOT_ENV`.
+Node/TypeScript templates receive `leafhost.env(key)`,
+`leafhost.shouldStop()` and `leafhost.botDir`. Stop is cooperative: check the
+stop flag in your loop, or use Force Restart Engine for code that ignores it.
+Log lines starting with `OK `, `MSG `, `WARN `, `DB `, `ERROR ` or `INFO `
+get coloured levels in Live Logs.
+
+## Privacy and moderation
+
+LeafHost is **local-first**:
+
+- **No login, no account.** Your identity is a LeafHost ID generated on the
+  device.
+- **Bot tokens and env secrets never leave the phone.** They are stored in
+  app-private storage, masked in logs, excluded from backups by default, and
+  never uploaded — not for moderation, not for anything.
+- **Moderation is disclosed, not hidden.** To keep illegal use off the
+  platform, LeafHost records **activity metadata** (for example bot
+  name/language/running state and app activity events), viewable and
+  exportable in Settings. This is disclosed in the Privacy Policy and Terms
+  and accepted on first run.
+- **A separate private Admin app** — used only by the Owner and Moderators —
+  reviews that metadata and, for flagged bots, bot files uploaded for
+  review. File review **always excludes env/secrets, installed packages and
+  databases**, and uploads are size-capped. The Admin app and its relay
+  server are private and are **not in this public repository**; this app
+  contains no Owner/Moderator panel, no role unlock and no moderation
+  credential.
+- **Enforcement:** warn, temporary suspend and permanent ban/unban. Only the
+  Owner can permanently ban; Moderators can suspend for a maximum of
+  **7 days**. A ban/suspension screen with an appeal route is shown in-app.
+- **Encryption, honestly:** relay traffic uses TLS and relay data is
+  encrypted at rest, but it is **not end-to-end private from platform
+  moderation** — the Owner/Moderators can review the disclosed metadata and
+  flagged files described above. That is the trade-off that makes moderation
+  possible, and it is stated here rather than buried.
+- **Relay not deployed yet:** `RELAY_URL` is currently empty, so sync is an
+  offline no-op and the app runs fully local today. The client contract is
+  documented so the behaviour is auditable before the relay ever connects.
+
+Read the full texts: [Privacy Policy](PRIVACY.md) · [Terms of Use](TERMS.md) ·
+[Relay API contract](docs/RELAY_API.md)
+
+## Build from source
+
+You need:
+
+- **JDK 17**
+- **Python 3.13 on your `PATH`** (Chaquopy requires the host Python to match
+  the embedded version, major.minor)
+- Android SDK with **NDK 27.2.12479018** and **CMake 3.22.1**
+- **Gradle 9.3.1** — there is **no Gradle wrapper (`gradlew`) in the repo
+  yet**, so install Gradle 9.3.1 yourself or use the CI workflow below
+
+`libnode.so` is not committed. Download the nodejs-mobile v18.20.4 Android
+package, verify it, and place the arm64 library where the build expects it:
+
+```bash
+curl -L --fail -o /tmp/nodejs-mobile.zip \
+  https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v18.20.4/nodejs-mobile-v18.20.4-android.zip
+echo "bd7321eaa1a7602fbe0bb87302df2d79d87835cf4363fbdd17c350dbb485c2af  /tmp/nodejs-mobile.zip" | sha256sum -c -
+mkdir -p app/libnode app/src/main/jniLibs/arm64-v8a
+unzip -q -o /tmp/nodejs-mobile.zip "bin/arm64-v8a/libnode.so" "include/*" -d app/libnode
+cp app/libnode/bin/arm64-v8a/libnode.so app/src/main/jniLibs/arm64-v8a/libnode.so
+```
+
+Then build:
+
+```bash
+gradle :app:assembleRelease
+```
+
+The CI workflow that builds and publishes the official APK is
+[`.github/workflows/build-leafhost.yml`](.github/workflows/build-leafhost.yml).
+It downloads and SHA-256-verifies `libnode`, installs the NDK/CMake above,
+and **fails if the permanent-signing secrets are missing**. The secret
+*names* are:
+
+- `LEAFHOST_KEYSTORE_BASE64`
+- `LEAFHOST_KEYSTORE_PASSWORD`
+- `LEAFHOST_KEY_ALIAS`
+- `LEAFHOST_KEY_PASSWORD`
+
+(Values live only in GitHub Secrets — never commit a keystore or password.)
+For local development without those secrets, the build falls back to debug
+signing; debug-signed builds will not install over CI builds.
+
+## Project structure
+
+```text
+LeafHost/
+├── app/
+│   ├── build.gradle.kts          # Android + Chaquopy config, signing
+│   ├── CMakeLists.txt            # JNI bridge to libnode
+│   └── src/main/
+│       ├── java/com/j4k/leafhost/  # Native Java UI, runtime, installers
+│       ├── python/               # Embedded Python bot runner
+│       ├── cpp/                  # Node JNI bridge (C++)
+│       ├── assets/node/          # Node supervisor + bundled Sucrase
+│       └── res/                  # Icons, themes, layouts' resources
+├── docs/
+│   ├── assets/                   # Banner and icon
+│   ├── RELAY_API.md              # Moderation relay client contract
+│   ├── RELEASE_NOTES.md          # Notes published with leafhost-latest
+│   └── F-DROID.md                # F-Droid readiness assessment
+├── fastlane/metadata/android/    # Store metadata (title, descriptions)
+├── .github/workflows/            # CI build + release publishing
+├── PRIVACY.md · TERMS.md · SECURITY.md · NOTICE.md
+└── LICENSE                       # MIT
+```
+
+## Roadmap
+
+- [x] Python 3.13, Node.js 18 and TypeScript bots running on-device
+- [x] In-app pip, npm and Maven package installers
+- [x] Backup that survives uninstall (SAF), permissions onboarding
+- [x] Permanent signing so updates install over previous versions
+- [ ] Confirm V0.3.2 on the maintainer's Samsung A05 (phone test)
+- [ ] Deploy the private moderation relay and connect `RELAY_URL`
+- [ ] PHP runtime module
+- [ ] Go runtime module
+- [ ] Gradle wrapper (`gradlew`) committed to the repo
+- [ ] Version-tagged releases (e.g. `v0.3.2`) alongside `leafhost-latest`
+- [ ] F-Droid / IzzyOnDroid distribution (see [docs/F-DROID.md](docs/F-DROID.md))
+
+## Contributing
+
+Issues and pull requests are welcome. Please:
+
+- Search existing issues first, and include your device model, Android
+  version, LeafHost version and relevant log lines in bug reports.
+- Keep changes focused; match the existing native-Java, no-WebView style.
+- Never commit tokens, keystores, passwords or the private Admin/relay code —
+  they do not belong in this public repo.
+- Be honest in UI copy: if a runtime or feature does not work yet, say so in
+  the app instead of faking it.
+
+## Security
+
+Found a vulnerability? Please follow [SECURITY.md](SECURITY.md) and report it
+privately instead of opening a public issue.
 
 ## License
 
-MIT. See LICENSE.
+LeafHost is released under the [MIT License](LICENSE). Third-party
+components and their licenses are listed in [NOTICE.md](NOTICE.md).
+
+---
+
+<p align="center"><strong>Powered by J4K iTeach, Inc.</strong></p>

@@ -1,0 +1,66 @@
+# ============================================================================
+# DRAFT — NOT SUBMITTABLE YET
+# ============================================================================
+# This is a draft of the fdroiddata metadata file for LeafHost, kept in the
+# app repo for planning only. It is NOT ready to copy into
+# https://gitlab.com/fdroid/fdroiddata — the blockers in docs/F-DROID.md
+# must be resolved first, in particular:
+#   * F-Droid builds from source: the prebuilt libnode.so download in CI and
+#     Chaquopy's binary wheels / build-time PyPI downloads are not allowed
+#     as-is (no network during the F-Droid build).
+#   * No gradlew wrapper in the repo yet.
+#   * No v0.3.2 version tag yet (only the rolling leafhost-latest release).
+#   * No real-device screenshots yet (fastlane phoneScreenshots is empty).
+# Field names/values follow the fdroiddata metadata format; verify against
+# the current fdroiddata docs before any submission.
+# ============================================================================
+
+Categories:
+  - Internet
+  - Development
+License: MIT
+AuthorName: J4K iTeach, Inc.
+# AuthorEmail: TODO — add a public contact email before submitting.
+SourceCode: https://github.com/J4K-iTeach/LeafHost
+IssueTracker: https://github.com/J4K-iTeach/LeafHost/issues
+# Changelog: https://github.com/J4K-iTeach/LeafHost/releases
+
+# AntiFeatures: the app is useless without non-free network services
+# (Telegram/Discord bot APIs) and package registries (PyPI, npm, Maven
+# Central) that users explicitly request packages from.
+# TODO: discuss with F-Droid whether user-requested executable-code
+# downloads (pip/npm/Maven installers) need an additional anti-feature
+# declaration. See docs/F-DROID.md.
+AntiFeatures:
+  - NonFreeNet
+
+RepoType: git
+Repo: https://github.com/J4K-iTeach/LeafHost.git
+
+Builds:
+  - versionName: 0.3.2
+    versionCode: 6
+    commit: v0.3.2
+    subdir: app
+    gradle:
+      - yes
+    # TODO(blocker): libnode.so is currently a prebuilt binary downloaded
+    # from nodejs-mobile releases in CI. F-Droid requires building Node.js
+    # from source (e.g. via an srclib) — hard and slow. The prebuild below
+    # is a placeholder sketch only and must NOT be submitted as-is.
+    # prebuild:
+    #   - TODO build nodejs-mobile v18.20.4 from source into jniLibs/arm64-v8a
+    # TODO(blocker): Chaquopy pulls binary Python wheels from its own index
+    # and the build-time pip block downloads from PyPI. F-Droid builds have
+    # no network access; dependencies must be vendored or provided via
+    # srclibs, and all bundled code must be FOSS with audited licenses
+    # (note python-telegram-bot is LGPL-3.0).
+    # TODO: commit a Gradle wrapper (gradlew) pinned to Gradle 9.3.1.
+    # TODO: confirm compileSdk 37 / targetSdk 35 and NDK 27.2.12479018 /
+    # CMake 3.22.1 are available in the F-Droid build environment.
+    ndk: 27.2.12479018
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: 0.3.2
+CurrentVersionCode: 6

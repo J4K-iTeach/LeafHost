@@ -1,0 +1,29 @@
+LeafHost runs your Telegram and Discord bots on your own Android phone, using its CPU, RAM, storage and internet connection. No cloud hosting bill, and no login: your identity is a LeafHost ID generated on the device.
+
+Create a bot from a ready-made template or import your own code (.py, .js, .ts, .php, .go, .jar or .zip), put your bot token in the Env tab, install packages in-app, press Start, and watch live logs.
+
+FEATURES
+- Dashboard with real RAM, storage and battery readings and running bots
+- My Bots with real bot avatars, status, uptime, start/stop/restart
+- Templates for Telegram, Discord, Echo and Blank bots
+- Code editor and masked env-secrets editor
+- Live logs with coloured levels, search, pause, copy and share
+- Per-bot SQLite database with a read-only SELECT console
+- Foreground service, crash capture, auto-restart, scheduled restart, log-flood guard, optional keep-awake and auto-start after reboot
+- Backup to a folder you choose that survives uninstall (env secrets excluded by default)
+- Permissions onboarding, including battery-unrestricted setup
+- Dark and light themes with the same layout
+
+LANGUAGES
+Python 3.13 runs embedded on the phone. JavaScript runs on Node.js 18, and TypeScript is transpiled on-device. Java dex jars run. PHP and Go are detected and imported with a clear runtime-coming state; they do not execute yet and are not faked.
+
+PACKAGES
+In-app installers: pip from PyPI (SHA-256 verified), npm with recursive dependencies and integrity checks, and Maven jars (SHA-1 verified). Requests, httpx, aiohttp, python-telegram-bot, beautifulsoup4, python-dotenv and schedule are bundled. Limits, honestly: aiogram cannot run yet, discord.py is text-only (no voice), and native npm addons cannot build on the phone.
+
+PRIVACY
+Local-first. Bot tokens and env secrets never leave the phone. Disclosed activity metadata is recorded for platform moderation and is viewable in Settings; flagged bot files can be reviewed by the Owner/Moderators, always excluding env secrets, packages and databases. This is stated in the Privacy Policy and Terms and accepted on first run.
+
+PLEASE NOTE
+LeafHost is beta software. It is not 24/7 cloud hosting: bots stop if the phone is off, out of battery or offline. Requires Android 8+ on a 64-bit ARM phone.
+
+Powered by J4K iTeach, Inc.

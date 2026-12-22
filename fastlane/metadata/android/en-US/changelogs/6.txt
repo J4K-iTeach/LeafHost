@@ -1,0 +1,7 @@
+V0.3.2 BETA
+- Permanent signing: updates now install over previous versions (uninstall old debug builds once)
+- Smaller, cleaner app icon
+- In-app pip installer (PyPI, SHA-256 verified) with bundled requests, httpx, aiohttp, python-telegram-bot and more
+- In-app npm installer with recursive dependencies and integrity checks
+- Maven jar installer for Java bots (SHA-1 verified)
+- Backup that survives uninstall, permissions onboarding, live logs, per-bot SQLite
