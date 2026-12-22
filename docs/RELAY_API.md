@@ -36,6 +36,7 @@ next trigger. Steps run in order; each is independent.
 | POST | `/v1/bots` | `{leafHostId, bots:[{name,language,running}]}` — bot list metadata only, never code/env |
 | GET | `/v1/me/status?leafHostId=<id>` | `{state, reason, until, pendingReview}` — see below |
 | POST | `/v1/review/upload` | `{leafHostId, reviewId, files:[{path,contentBase64}]}` — flagged bot files, see review rules |
+| POST | `/v1/reports` (alias `/api/reports`) | Bug report from Settings > Report a Bug: `{leafHostId, category, title, description, diagnostics?, crashLog?, recentLogs?}` — caps: title 120, description 4000, logs 16 KB each; token-like secrets scrubbed server-side; rate-limited per device/IP. Queued on-device while the relay is unreachable and flushed on sync |
 
 ### Status response
 
@@ -90,6 +91,9 @@ calls them and contains no code or credential for them.
 | POST | `/v1/users/{id}/moderator` | Owner | Grant/revoke Moderator `{moderator: bool}` |
 | POST | `/v1/review/{id}/escalate` | Mod | Report to Owner |
 | GET | `/v1/audit` | Owner | Moderation audit log |
+| GET | `/v1/reports?status=open` | Owner/Mod | Bug reports submitted from the user app (newest first) |
+| GET | `/v1/reports/{id}` | Owner/Mod | Bug report detail incl. diagnostics/logs |
+| PATCH | `/v1/reports/{id}/status` | Owner/Mod | `{status: "open" \| "resolved"}` (also POST `.../resolve` / `.../reopen`); audited |
 
 ## Rules enforced server-side
 

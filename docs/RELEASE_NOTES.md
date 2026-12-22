@@ -1,103 +1,125 @@
-# LeafHost V0.4.4 (BETA) — Hypersonic local bot hosting
+# LeafHost V0.4.5 (BETA) — Local bot hosting for Android
 
-Run Telegram and Discord bots directly on your own phone — no server, no
-hosting bill, no login. Your device is the server.
+LeafHost runs Telegram and Discord bots directly on the user's own
+phone. No external server, hosting subscription, or account login is
+required; the device itself provides the computing resources, storage,
+and internet connection.
 
 **Powered by J4K iTeach, Inc.**
 
-## Download and install
+## Download and installation
 
 1. Download **LeafHost.apk** from this release.
-2. Requires **arm64 Android 8.0+**. Updates install over the previous
-   version — no uninstall needed.
-3. On first open, accept the terms, then allow **notifications** and set
-   battery to **Unrestricted** so bots keep running 24/7.
-4. Create a bot: choose **Telegram or Discord**, choose a language, add
-   your bot token in Environment, then press Start.
+2. LeafHost requires an **arm64 Android 8.0 or later** device. Updates
+   install over the previous version; uninstalling is not required.
+3. On first launch, review and accept the terms, allow
+   **notifications**, and set battery usage to **Unrestricted** so that
+   bots continue running continuously.
+4. To create a bot, select **Telegram or Discord**, select a language,
+   enter the bot token in the Environment section, and press Start.
 
-## What's new in V0.4.4
+## What's new in V0.4.5
 
-- **Hypersonic performance** — Telegram bots handle updates concurrently
-  (128 in parallel), with keep-alive connections and minimal Discord
-  intents, so replies stay fast even under command spam.
-- **Anti-spam protection** — per-user cooldown and an outgoing rate gate
-  under Telegram's message limit, so spam queues instead of earning a
-  flood-wait ban.
-- **Spam-proof live logs** — repeated lines collapse into a repeat count
-  `(xN)`, floods are sampled with a summary, and logging never freezes
-  the app or stops your bot.
-- **Performance toggle** — Settings > Performance: **Hypersonic**
-  (default) or **Balanced** for battery saving. Home shows CPU cores,
-  RAM use, and thermal state.
-- Runtime tuning: Node memory sized to your phone, faster Python log
-  bridge, SQLite WAL helper in templates.
+- **Instant Stop and Restart** — pressing Stop updates the bot status
+  to Stopped immediately, and pressing Restart starts the bot again
+  without the previous fixed waiting period. Restart begins as soon as
+  the previous instance has exited, and crash-recovery delays do not
+  apply to a manual restart.
+- **Improved stop handling in the templates** — the Telegram and
+  Discord templates now check the stop signal more frequently, and the
+  Node.js and TypeScript templates provide a stop function that closes
+  the Telegram or Discord connection when the bot is stopped or
+  restarted.
+- **Report Bug** — a Report Bug option is now available in Settings.
+  Submitted reports are received by the Owner and Moderators for
+  review.
 
-> Existing bots keep their current main file. Recreate the bot (or copy
-> the new template code) to get the V0.4.3–V0.4.4 template improvements.
+> Existing bots retain their current main file. To use the updated
+> template stop handling, recreate the bot or copy the new template
+> code into the existing bot.
 
 ## Features
 
-- **Languages that run on-device:** Python 3.13, Node.js 18 JavaScript,
-  TypeScript, and Java (dex jar).
+- **Languages that run on the device:** Python 3.13, Node.js 18
+  JavaScript, TypeScript, and Java (dex jar).
 - **Package installers for every language:** Python **pip** (PyPI),
-  Node/TypeScript **npm**, Java **Maven** jars — quick-install chips,
-  `requirements.txt` / `package.json` support, integrity-verified.
-- **Structured .zip projects** — import a full bot folder tree
-  (`handlers/`, `src/commands/`, utils, data), automatic entry-file
-  detection, built-in file manager and code editor.
-- **Database tools** — per-bot SQLite with table browser, SQL console,
-  **database import/export** (`.db`, `.sqlite`, `.sql`) with auto-backup.
-- **Live logs** — real-time per-bot and All Bots view, search, pause,
-  copy/share, token masking.
-- **24/7 running** — bots resume after swipe-close, app update, and
-  reboot until you stop them. Crash auto-restart with watchdog.
-- **Backup that survives uninstall** — choose a backup folder; restore
-  your bots after reinstalling (secrets excluded by default).
-- **Create wizard with exact icons** — official Telegram/Discord marks
-  and real language logos, platform-matched starter templates.
-- **No login** — a LeafHost ID identifies your device. Formal Privacy,
-  Terms, Security, and Acceptable Use included in the app.
+  Node.js and TypeScript **npm**, and Java **Maven** jars, with
+  quick-install options, `requirements.txt` and `package.json`
+  support, and integrity verification.
+- **Structured .zip projects** — import a complete bot folder tree
+  (`handlers/`, `src/commands/`, utilities, and data), with automatic
+  entry-file detection, a built-in file manager, and a code editor.
+- **Database tools** — per-bot SQLite storage with a table browser, an
+  SQL console, and **database import and export** (`.db`, `.sqlite`,
+  and `.sql`) with automatic backup.
+- **Live logs** — real-time per-bot and All Bots views, with search,
+  pause, copy and share functions, and token masking.
+- **Continuous running** — bots resume after the app is closed from
+  Recents, after an app update, and after a device restart, until the
+  user stops them. A watchdog provides crash auto-restart.
+- **Backup that survives uninstall** — select a backup folder and
+  restore bots after reinstalling. Secrets are excluded by default.
+- **Create wizard with exact icons** — official Telegram and Discord
+  marks and real language logos, with platform-matched starter
+  templates.
+- **No login** — a LeafHost ID identifies the device. The Privacy
+  Policy, Terms of Use, Security information, and Acceptable Use
+  Policy are included in the application.
 
-## Honest limits
+## Limitations
 
-- Bots stop if the phone is **off, out of battery, force-stopped, or
-  offline** — they run on your device, not in the cloud.
-- **Telegram/Discord API rate limits still apply**, as do your phone's
-  CPU, RAM, heat, and internet speed.
-- **PHP and Go** projects can be imported and detected; their runtimes
-  are coming in a later release.
-- Native Python packages without an Android build cannot be installed at
-  runtime; LeafHost tells you clearly when that happens.
+- Bots stop when the phone is **switched off, out of battery,
+  force-stopped, or offline**, because they run on the device rather
+  than in the cloud.
+- Stop is cooperative for user code that does not check the LeafHost
+  stop signal and does not provide a stop function. Such code may
+  continue running until it exits or the engine is force-restarted
+  from Settings. The templates provided by LeafHost stop promptly.
+- **Telegram and Discord API rate limits continue to apply**, as do
+  the phone's processor, memory, temperature, and internet speed.
+- **PHP and Go** projects can be imported and detected; their
+  runtimes will be provided in a later release.
+- Native Python packages without an Android build cannot be installed
+  at runtime. LeafHost reports this clearly when it occurs.
 
 ## Changelog
 
-- **V0.4.3** — Telegram template resilient on weak mobile data (30s
-  timeouts, reply auto-retry, concise errors); fixed false
-  requirements warning.
-- **V0.4.2** — Fixed Telegram `set_wakeup_fd` crash in bot threads;
-  fixed pip `requires_python: null` (pytz) and pyaes false-native error.
+- **V0.4.4** — Hypersonic performance mode with concurrent update
+  handling, anti-spam protection, flood-resistant live logs, and a
+  Performance setting with Hypersonic and Balanced modes.
+- **V0.4.3** — Telegram template resilience on weak mobile data
+  (30-second timeouts, reply auto-retry, concise errors); fixed a
+  false requirements warning.
+- **V0.4.2** — Fixed the Telegram `set_wakeup_fd` crash in bot
+  threads; fixed pip `requires_python: null` (pytz) and a pyaes
+  false-native error.
 - **V0.4.1** — Pip metadata null handling (merged into V0.4.2).
-- **V0.4.0** — Fixed pip package-name parsing and New Bot crash; crash
-  log with Copy button on next launch.
-- **V0.3.9** — Pip installer hardening: bundled packages skipped,
-  pure-Python source packages install, clear native-package errors.
-- **V0.3.8** — Database import/export with validation, preview,
-  auto-backup, and `.sql` import with rollback.
+- **V0.4.0** — Fixed pip package-name parsing and a New Bot crash;
+  crash log with a Copy button on the next launch.
+- **V0.3.9** — Pip installer hardening: bundled packages are skipped,
+  pure-Python source packages install, and native-package errors are
+  reported clearly.
+- **V0.3.8** — Database import and export with validation, preview,
+  automatic backup, and `.sql` import with rollback.
 - **V0.3.7** — Structured .zip projects with folder tree, entry
-  detection, and file manager; exact Telegram/Discord/language icons.
-- **V0.3.6** — Official brand icons in wizard, bot list, and Pkgs tab.
-- **V0.3.5** — 24/7 hardening: desired-state resume, watchdog,
-  wake/Wi-Fi locks, battery setup guidance.
-- **V0.3.4** — Create Bot wizard (Platform → Language → Create),
-  compact formal UI, moderator-review Acceptable Use.
-- **V0.3.3** — Fixed-size buttons, clean bottom navigation, formal
-  welcome dialog.
-- **V0.3.2** — Permanent signing (updates install over) and smaller
-  launcher icon.
-- **V0.3.1** — No-login LeafHost ID, unified package installers,
-  backup folder, permissions onboarding, activity log.
+  detection, and file manager; exact Telegram, Discord, and language
+  icons.
+- **V0.3.6** — Official brand icons in the wizard, bot list, and Pkgs
+  tab.
+- **V0.3.5** — Continuous-running hardening: desired-state resume,
+  watchdog, wake and Wi-Fi locks, and battery setup guidance.
+- **V0.3.4** — Create Bot wizard (Platform, Language, Create), compact
+  formal interface, and moderator-review Acceptable Use Policy.
+- **V0.3.3** — Fixed-size buttons, clean bottom navigation, and a
+  formal welcome dialog.
+- **V0.3.2** — Permanent signing, so updates install over the previous
+  version, and a smaller launcher icon.
+- **V0.3.1** — No-login LeafHost ID, unified package installers, backup
+  folder, permissions onboarding, and activity log.
 
 ---
 
-LeafHost is in **BETA** — please report bugs with your live logs so they
-can be fixed fast. Thank you for testing!
+LeafHost is in **BETA**. Users are requested to report defects through
+**Settings > Report Bug**, including the relevant live logs where
+possible, so that each report can be reviewed and addressed. Thank you
+for participating in testing.

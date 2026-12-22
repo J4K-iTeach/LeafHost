@@ -4,7 +4,9 @@ Each bot runs in its own thread inside the single embedded CPython
 interpreter. Stop is cooperative: templates check LEAFHOST_STOP, and
 user code can do the same. A bot that ignores the stop flag keeps its
 thread until it returns or the app process is restarted (Force Restart
-Engine in Settings restarts the app process).
+Engine in Settings restarts the app process). Restart does not wait
+for a stopping thread: a new instance replaces it, and the old
+instance's exit report is suppressed by a generation check.
 """
 
 import gc
@@ -16,7 +18,8 @@ import sys
 import threading
 import traceback
 
-_bots = {}          # bot_id -> {"stop": Event, "thread": Thread}
+_bots = {}          # bot_id -> {"stop": Event, "thread": Thread,
+                    #            "generation": int}
 _lock = threading.Lock()
 _thread_bot = {}    # thread ident -> (bot_id, callback)
 _router_installed = False
@@ -209,12 +212,50 @@ def running_ids():
 
 
 def stop_bot(bot_id):
+    """Signal the bot to stop and return immediately (never blocks).
+
+    The bot thread exits cooperatively when its code checks
+    LEAFHOST_STOP; templates poll it every 0.2s (or wait on it), so a
+    template bot exits almost at once. The caller updates the UI to
+    Stopped immediately and does not wait for this thread.
+    """
     with _lock:
         entry = _bots.get(bot_id)
     if entry:
         entry["stop"].set()
         return True
     return False
+
+
+def is_stopping(bot_id):
+    """True while a signalled bot thread is still exiting."""
+    with _lock:
+        entry = _bots.get(bot_id)
+    return bool(entry and entry["thread"].is_alive()
+                and entry["stop"].is_set())
+
+
+def wait_stopped(bot_id, timeout=3.0):
+    """Wait up to `timeout` seconds for the current entry to exit.
+
+    Returns True if no bot thread for this id is alive afterwards.
+    A replacement entry started meanwhile is not waited on: only the
+    thread that was current when this was called is joined.
+    """
+    with _lock:
+        entry = _bots.get(bot_id)
+    if entry is None:
+        return True
+    thread = entry["thread"]
+    if thread is threading.current_thread():
+        return False
+    thread.join(timeout)
+    return not thread.is_alive()
+
+
+def _is_current(bot_id, entry):
+    with _lock:
+        return _bots.get(bot_id) is entry
 
 
 _perf_tuned = False
@@ -243,27 +284,43 @@ def _apply_perf_tuning(mode):
         pass
 
 
-def start_bot(bot_id, folder, env_json, callback, entry="main.py"):
-    """Start the entry file inside a structured bot project folder."""
+def start_bot(bot_id, folder, env_json, callback, entry="main.py",
+              generation=0):
+    """Start the entry file inside a structured bot project folder.
+
+    Instant restart: if the previous instance is still exiting after
+    being signalled to stop, it is replaced immediately instead of
+    making the user wait for it. The old thread is a daemon; its
+    generation check in _run's finally block stops it from reporting
+    an exit (or clearing state) for the newer run. Note the shared
+    interpreter caveat: cwd/os.environ/sys.path are process-wide, so
+    a dying instance and its replacement briefly share them.
+    """
     _install_router()
     _install_signal_guards()
     with _lock:
         existing = _bots.get(bot_id)
-        if existing and existing["thread"].is_alive():
+        if existing and existing["thread"].is_alive() \
+                and not existing["stop"].is_set():
             return False
         stop_event = threading.Event()
+        record = {"stop": stop_event, "thread": None,
+                  "generation": generation}
         thread = threading.Thread(
             target=_run,
-            args=(bot_id, folder, env_json, callback, stop_event, entry),
+            args=(bot_id, folder, env_json, callback, stop_event, entry,
+                  record),
             name="leafhost-" + bot_id,
             daemon=True,
         )
-        _bots[bot_id] = {"stop": stop_event, "thread": thread}
+        record["thread"] = thread
+        _bots[bot_id] = record
     thread.start()
     return True
 
 
-def _run(bot_id, folder, env_json, callback, stop_event, entry="main.py"):
+def _run(bot_id, folder, env_json, callback, stop_event, entry="main.py",
+         record=None):
     _install_signal_guards()
     _thread_bot[threading.get_ident()] = (bot_id, callback)
     error = ""
@@ -336,10 +393,13 @@ def _run(bot_id, folder, env_json, callback, stop_event, entry="main.py"):
         }
         _emit(callback, bot_id, "INFO", "Bot started (Python " + sys.version.split()[0] + ", entry " + str(entry) + ")")
         runpy.run_path(main_py, init_globals=init_globals, run_name="__main__")
-        if stop_event.is_set():
-            _emit(callback, bot_id, "WARN", "Bot stopped")
-        else:
-            _emit(callback, bot_id, "OK", "Bot finished")
+        # A replaced (stale) instance stays silent: the newer run owns
+        # the log and the state now.
+        if record is None or _is_current(bot_id, record):
+            if not stop_event.is_set():
+                _emit(callback, bot_id, "OK", "Bot finished")
+            # Stopped case: BotEngine already logged "Bot stopped"
+            # immediately when Stop was pressed; do not duplicate it.
     except SystemExit as exc:
         code = exc.code
         if code not in (None, 0):
@@ -351,7 +411,19 @@ def _run(bot_id, folder, env_json, callback, stop_event, entry="main.py"):
             _emit(callback, bot_id, "ERROR", line)
     finally:
         _thread_bot.pop(threading.get_ident(), None)
-        try:
-            callback.onExit(bot_id, error)
-        except Exception:
-            pass
+        # Generation/identity check: only the current entry reports its
+        # exit. A dying instance replaced by an instant restart must
+        # not clobber the newer run's state or desired-running entry.
+        is_current = record is None or _is_current(bot_id, record)
+        if is_current:
+            with _lock:
+                if record is not None and _bots.get(bot_id) is record:
+                    _bots.pop(bot_id, None)
+            generation = record.get("generation", 0) if record else 0
+            try:
+                callback.onExit(bot_id, error, generation)
+            except Exception:
+                try:
+                    callback.onExit(bot_id, error)
+                except Exception:
+                    pass

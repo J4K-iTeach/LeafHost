@@ -1404,7 +1404,7 @@ public final class PipInstaller {
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(90000);
             conn.setInstanceFollowRedirects(false);
-            conn.setRequestProperty("User-Agent", "LeafHost/0.4.4 (Android; pip installer)");
+            conn.setRequestProperty("User-Agent", "LeafHost/0.4.5 (Android; pip installer)");
             conn.setRequestProperty("Accept", json ? "application/json" : "*/*");
             int code = conn.getResponseCode();
             if (code >= 300 && code < 400) {

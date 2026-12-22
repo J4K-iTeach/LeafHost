@@ -164,6 +164,7 @@ public final class BotStore {
         writeText(new File(copy.dir, "bot.json"), j.toString(2));
         new File(copy.dir, "logs.txt").delete();
         new File(copy.dir, ".stop").delete();
+        new File(copy.dir, ".restart").delete();
         return read(copy.dir);
     }
 
@@ -772,7 +773,7 @@ public final class BotStore {
             } else {
                 String n = k.getName();
                 if (n.equals("logs.txt") || n.equals("logs.1.txt")
-                        || n.equals(".stop")) continue;
+                        || n.equals(".stop") || n.equals(".restart")) continue;
                 if (!includeEnv && (n.equals("env.properties")
                         || n.equals(".env"))) continue;
                 if (!includeDb && (n.equals("data.db")
@@ -930,6 +931,13 @@ public final class BotStore {
             + "    return ENV.get(key) or os.environ.get(key, default)\n"
             + "def should_stop():\n"
             + "    return bool(STOP and STOP.is_set())\n"
+            + "def wait_stop(seconds):\n"
+            + "    # Sleep that ends the moment LeafHost stops the bot, so\n"
+            + "    # Stop/Restart never wait out a long tick interval.\n"
+            + "    if STOP is not None:\n"
+            + "        return STOP.wait(seconds)\n"
+            + "    time.sleep(seconds)\n"
+            + "    return False\n"
             + "# Performance mode from Settings (Balanced / Hypersonic).\n"
             + "PERF = env('LEAFHOST_PERF', 'hypersonic')\n"
             + "HYPER = PERF == 'hypersonic'\n"
@@ -1047,7 +1055,7 @@ public final class BotStore {
             + "# crash; the watcher below stops polling via LEAFHOST_STOP.\n"
             + "async def _watch_stop(application):\n"
             + "    while not should_stop():\n"
-            + "        await asyncio.sleep(1)\n"
+            + "        await asyncio.sleep(0.2)\n"
             + "    application.stop_running()\n"
             + "async def _post_init(application):\n"
             + "    application.create_task(_watch_stop(application))\n"
@@ -1084,17 +1092,23 @@ public final class BotStore {
             + "import asyncio\n"
             + "_stop_watcher_started = False\n"
             + "async def _watch_stop():\n"
-            + "    await client.wait_until_ready()\n"
+            + "    # Poll every 0.2s, including before the client is ready, so\n"
+            + "    # Stop/Restart take effect immediately.\n"
             + "    while not should_stop():\n"
-            + "        await asyncio.sleep(1)\n"
+            + "        await asyncio.sleep(0.2)\n"
             + "    await client.close()\n\n"
-            + "@client.event\n"
-            + "async def on_ready():\n"
-            + "    print('OK Discord connected as ' + str(client.user))\n"
+            + "def _start_stop_watcher():\n"
             + "    global _stop_watcher_started\n"
             + "    if not _stop_watcher_started:\n"
             + "        _stop_watcher_started = True\n"
             + "        asyncio.create_task(_watch_stop())\n\n"
+            + "@client.event\n"
+            + "async def on_connect():\n"
+            + "    _start_stop_watcher()  # watch for stop before ready, too\n\n"
+            + "@client.event\n"
+            + "async def on_ready():\n"
+            + "    print('OK Discord connected as ' + str(client.user))\n"
+            + "    _start_stop_watcher()\n\n"
             + "@client.event\n"
             + "async def on_message(message):\n"
             + "    if message.author == client.user or message.author.bot:\n"
@@ -1118,20 +1132,31 @@ public final class BotStore {
             + "    db.execute('INSERT OR REPLACE INTO counter(id,n) VALUES(1,?)', (n,))\n"
             + "    db.commit()\n"
             + "    print('INFO tick ' + str(n))\n"
-            + "    time.sleep(5)\n";
+            + "    wait_stop(5)  # ends at once when LeafHost stops the bot\n";
 
     private static final String BLANK = HEADER
             + "print('OK Blank bot running - edit main.py in the Code tab')\n"
             + "while not should_stop():\n"
-            + "    time.sleep(5)\n";
+            + "    wait_stop(5)  # ends at once when LeafHost stops the bot\n";
 
     // ---- Node.js / TypeScript templates (stdlib only, Node 18 fetch) ------
     private static final String JS_HEADER = """
             // LeafHost Node bot - runs locally on this phone.
             // Secrets: Env tab via leafhost.env('KEY'), never hardcode tokens.
-            // Stop: poll leafhost.shouldStop() in loops.
+            // Stop: poll leafhost.shouldStop() in loops, and export a
+            // stop() function (module.exports = { stop }) that closes
+            // your connection; LeafHost calls it on Stop/Restart.
             'use strict';
             const sleep = ms => new Promise(r => setTimeout(r, ms));
+            // Sleep that ends promptly when LeafHost stops the bot.
+            async function sleepOrStop(ms) {
+              let left = ms;
+              while (left > 0 && !leafhost.shouldStop()) {
+                const step = Math.min(200, left);
+                await sleep(step);
+                left -= step;
+              }
+            }
             const HYPER = (leafhost.perf || 'hypersonic') === 'hypersonic';
             // Per-user anti-spam cooldown: one answer per user per 0.5s,
             // so command spam cannot hammer API rate limits.
@@ -1167,7 +1192,10 @@ public final class BotStore {
             // allowedUpdates: only message updates (less traffic/CPU).
             // Add dropPendingUpdates: true to skip an offline spam backlog.
             bot.launch({ allowedUpdates: ['message'] })
-              .then(() => console.log('OK Telegram bot running (Telegraf polling)'));
+              .then(() => console.log('OK Telegram bot running (Telegraf polling)'))
+              .catch(e => { if (!leafhost.shouldStop()) console.error('ERROR ' + (e && e.message)); });
+            // LeafHost calls this on Stop/Restart so polling ends at once.
+            module.exports = { stop: () => { try { bot.stop('LeafHost stop'); } catch (e) {} } };
             """;
 
     private static final String DISCORD_NODE = JS_HEADER + """
@@ -1193,7 +1221,10 @@ public final class BotStore {
               console.log('MSG ' + msg.content.slice(0, 80));
               if (msg.content.startsWith('!hello')) msg.reply('Hello from LeafHost (local phone hosting).');
             });
-            client.login(TOKEN);
+            client.login(TOKEN)
+              .catch(e => { if (!leafhost.shouldStop()) console.error('ERROR ' + (e && e.message)); });
+            // LeafHost calls this on Stop/Restart so the gateway closes.
+            module.exports = { stop: () => { try { return client.destroy(); } catch (e) {} } };
             """;
 
     private static final String ECHO_NODE = JS_HEADER + """
@@ -1208,14 +1239,14 @@ public final class BotStore {
                 n++;
                 fs.writeFile(file, JSON.stringify({ n }), () => {}); // async: never blocks the loop
                 console.log('INFO tick ' + n);
-                await sleep(5000);
+                await sleepOrStop(5000);
               }
             })();
             """;
 
     private static final String BLANK_NODE = JS_HEADER + """
             console.log('OK Blank Node bot running - edit index.js in the Code tab');
-            (async () => { while (!leafhost.shouldStop()) await sleep(5000); })();
+            (async () => { while (!leafhost.shouldStop()) await sleepOrStop(5000); })();
             """;
 
     private static final String TELEGRAM_TS = """
@@ -1242,7 +1273,11 @@ public final class BotStore {
             bot.use((ctx: any, next: any) => (ctx.from && cooledDown(ctx.from.id)) ? undefined : next());
             bot.start((ctx: any) => ctx.reply('Welcome. This bot runs locally on a phone with LeafHost.'));
             bot.on('text', (ctx: any) => { console.log('MSG ' + String(ctx.message.text).slice(0, 80)); return ctx.reply('Hello from LeafHost TypeScript. You said: ' + ctx.message.text); });
-            bot.launch({ allowedUpdates: ['message'] }).then(() => console.log('OK Telegram TypeScript bot running'));
+            bot.launch({ allowedUpdates: ['message'] })
+              .then(() => console.log('OK Telegram TypeScript bot running'))
+              .catch((e: any) => { if (!leafhost.shouldStop()) console.error('ERROR ' + (e && e.message)); });
+            // LeafHost calls this on Stop/Restart so polling ends at once.
+            export const stop = (): void => { try { bot.stop('LeafHost stop'); } catch (e) {} };
             """;
 
     private static final String DISCORD_TS = """
@@ -1274,17 +1309,29 @@ public final class BotStore {
               console.log('MSG ' + String(msg.content).slice(0, 80));
               if (String(msg.content).startsWith('!hello')) msg.reply('Hello from LeafHost TypeScript.');
             });
-            client.login(TOKEN);
+            client.login(TOKEN)
+              .catch((e: any) => { if (!leafhost.shouldStop()) console.error('ERROR ' + (e && e.message)); });
+            // LeafHost calls this on Stop/Restart so the gateway closes.
+            export const stop = (): any => { try { return client.destroy(); } catch (e) {} };
             """;
 
     private static final String ECHO_TS = """
             // LeafHost custom TypeScript bot (Sucrase transpile on-device).
             declare const leafhost: any;
             const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
+            // Sleep that ends promptly when LeafHost stops the bot.
+            const sleepOrStop = async (ms: number): Promise<void> => {
+              let left: number = ms;
+              while (left > 0 && !leafhost.shouldStop()) {
+                const step: number = Math.min(200, left);
+                await sleep(step);
+                left -= step;
+              }
+            };
             console.log('OK Custom TypeScript bot running');
             (async (): Promise<void> => {
               let n: number = 0;
-              while (!leafhost.shouldStop()) { console.log('INFO tick ' + (++n)); await sleep(5000); }
+              while (!leafhost.shouldStop()) { console.log('INFO tick ' + (++n)); await sleepOrStop(5000); }
             })();
             """;
 

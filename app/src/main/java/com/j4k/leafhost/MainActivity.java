@@ -62,7 +62,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * LeafHost V0.4.4 - local bot hosting on this phone. Platform safety
+ * LeafHost V0.4.5 - local bot hosting on this phone. Platform safety
  * review is handled by LeafHost moderators, as disclosed in the Privacy Policy.
  * Programmatic native Views, compact dark-emerald UI matching the preview:
  * Home / Bots / Logs / Database / Settings, real bot avatars, live logs.
@@ -107,6 +107,7 @@ public class MainActivity extends Activity {
     private String wizLanguage = "python";
     private String wizName = "";
     private int botSort = 0; // 0 created, 1 name, 2 running first, 3 size
+    private String reportCategory = "Other";
 
     // ------------------------------------------------------------------ life
 
@@ -588,7 +589,7 @@ public class MainActivity extends Activity {
 
         LinearLayout right = column();
         right.setGravity(Gravity.END);
-        TextView status = text(running ? "RUNNING" : "STOPPED", 12,
+        TextView status = text(BotEngine.statusText(b.id).toUpperCase(Locale.US), 12,
                 running ? Ui.accent() : Ui.muted(this), true);
         status.setGravity(Gravity.END);
         right.addView(status);
@@ -1011,7 +1012,7 @@ public class MainActivity extends Activity {
         LinearLayout mid = column();
         mid.setPadding(dp(10), 0, 0, 0);
         mid.addView(text(b.name, 16, Ui.text(this), true));
-        mid.addView(text(b.platform + " · " + b.languageLabel() + " · " + (running ? "RUNNING " + BotEngine.uptimeText(b.id) : "STOPPED"),
+        mid.addView(text(b.platform + " · " + b.languageLabel() + " · " + (BotEngine.isRestarting(b.id) ? "RESTARTING" : running ? "RUNNING " + BotEngine.uptimeText(b.id) : "STOPPED"),
                 13, running ? Ui.accent() : Ui.muted(this), false));
         head.addView(mid, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         col.addView(head);
@@ -1070,7 +1071,8 @@ public class MainActivity extends Activity {
         info.addView(infoLine("Folder", "bots/" + b.id));
         info.addView(infoLine("Database", "data.db · " + BotStore.humanSize(b.dbFile().length())));
         info.addView(infoLine("Storage", BotStore.humanSize(BotStore.dirSize(b.dir)) + " total"));
-        info.addView(infoLine("Status", BotEngine.isRunning(b.id)
+        info.addView(infoLine("Status", BotEngine.isRestarting(b.id) ? "Restarting"
+                : BotEngine.isRunning(b.id)
                 ? "Running · uptime " + BotEngine.uptimeText(b.id) : "Stopped"));
         String err = BotEngine.state(b.id).lastError;
         if (err != null && !err.isEmpty()) {
@@ -2686,7 +2688,7 @@ public class MainActivity extends Activity {
         alp.topMargin = dp(16);
         about.setLayoutParams(alp);
         about.addView(text("ABOUT", 12, Ui.accent(), true));
-        about.addView(pad(text("LeafHost V0.4.4", 15, Ui.text(this), true), 0, 6, 0, 0));
+        about.addView(pad(text("LeafHost V0.4.5", 15, Ui.text(this), true), 0, 6, 0, 0));
         about.addView(text("Local bot hosting on your phone.\nPowered by J4K iTeach, Inc.",
                 13, Ui.muted(this), false));
         about.addView(pad(text("Runtimes: Python 3.13 with pip, Node.js 18 + TypeScript "
@@ -2700,6 +2702,7 @@ public class MainActivity extends Activity {
 
         col.addView(identityCard());
         col.addView(backupCard());
+        col.addView(reportBugCard());
         LinearLayout extra = column();
         extra.setPadding(0, dp(14), 0, 0);
         extra.addView(ghostBtn("Permissions & Battery Setup", v -> showOverlay("permissions")));
@@ -2870,6 +2873,7 @@ public class MainActivity extends Activity {
                 break;
             case "permissions": screen = permissionsScreen(); break;
             case "activity": screen = activityScreen(); break;
+            case "report": screen = reportScreen(); break;
             default: screen = settingsScreen(); break;
         }
         content.addView(screen);
@@ -3020,6 +3024,337 @@ public class MainActivity extends Activity {
         return scrollOf(col);
     }
 
+
+    // ------------------------------------------------------------- report bug
+
+    private View reportBugCard() {
+        LinearLayout c = sectionCard("SUPPORT");
+        int queued = RelayClient.queuedReportCount(this);
+        c.addView(pad(text("Something not working? Send a bug report to the "
+                + "LeafHost Owner and Moderators. You choose what is attached; "
+                + "bot tokens and environment secrets are never included."
+                + (queued > 0 ? "\n" + queued + " report(s) saved on this device "
+                        + "waiting to be sent." : ""),
+                13, Ui.muted(this), false), 0, 6, 0, 0));
+        LinearLayout r = row();
+        r.setPadding(0, dp(10), 0, 0);
+        r.addView(primaryBtn("Report a Bug", v -> showOverlay("report")), weightLp());
+        c.addView(r);
+        return c;
+    }
+
+    private android.widget.CheckBox reportCheck(String label, boolean checked) {
+        android.widget.CheckBox cb = new android.widget.CheckBox(this);
+        cb.setText(label);
+        cb.setChecked(checked);
+        cb.setTextColor(Ui.text(this));
+        cb.setTextSize(14);
+        cb.setPadding(0, dp(4), 0, dp(4));
+        return cb;
+    }
+
+    private EditText reportField(String hint, boolean multiline, int maxLen) {
+        EditText e = editorBox();
+        e.setTypeface(Typeface.DEFAULT);
+        e.setTextSize(14);
+        e.setHint(hint);
+        e.setHintTextColor(Ui.muted(this));
+        e.setHorizontallyScrolling(false);
+        e.setFilters(new android.text.InputFilter[]{
+                new android.text.InputFilter.LengthFilter(maxLen)});
+        if (multiline) {
+            e.setInputType(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            e.setMinLines(5);
+        } else {
+            e.setInputType(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            e.setSingleLine(true);
+        }
+        return e;
+    }
+
+    private void styleReportChip(Button b, boolean selected) {
+        if (selected) {
+            b.setTypeface(Typeface.DEFAULT_BOLD);
+            b.setTextColor(Ui.onAccent());
+            b.setBackground(Ui.round(this, Ui.accent(), 12));
+        } else {
+            b.setTypeface(Typeface.DEFAULT);
+            b.setTextColor(Ui.text(this));
+            android.graphics.drawable.GradientDrawable g =
+                    Ui.round(this, Ui.card(this), 12);
+            g.setStroke(Math.max(1, dp(1)), Ui.border(this));
+            b.setBackground(g);
+        }
+    }
+
+    private JSONObject reportDiagnostics() {
+        JSONObject d = new JSONObject();
+        try {
+            d.put("appVersion", "0.4.5");
+            d.put("androidRelease", String.valueOf(Build.VERSION.RELEASE));
+            d.put("androidSdk", Build.VERSION.SDK_INT);
+            d.put("manufacturer", String.valueOf(Build.MANUFACTURER));
+            d.put("model", String.valueOf(Build.MODEL));
+            d.put("leafHostId", Identity.leafHostId(this));
+            d.put("perfMode", Perf.mode(this));
+            d.put("runningBots", BotEngine.runningCount());
+        } catch (Exception ignored) {}
+        return d;
+    }
+
+    private String diagnosticsText() {
+        return "App version: LeafHost V0.4.5\n"
+                + "Android: " + Build.VERSION.RELEASE
+                + " (SDK " + Build.VERSION.SDK_INT + ")\n"
+                + "Device: " + Build.MANUFACTURER + " " + Build.MODEL + "\n"
+                + "LeafHost ID: " + Identity.leafHostId(this) + "\n"
+                + "Performance mode: " + Perf.label(this) + "\n"
+                + "Running bots: " + BotEngine.runningCount();
+    }
+
+    private String cappedMasked(String raw, int maxChars) {
+        String out = LogStore.mask(raw == null ? "" : raw);
+        if (out.length() > maxChars) out = out.substring(0, maxChars) + "\n[truncated]";
+        return out;
+    }
+
+    private String lastCrashLog() {
+        try {
+            File f = new File(getFilesDir(), "crash.log");
+            if (!f.isFile() || f.length() == 0) return "";
+            return cappedMasked(BotStore.readText(f), 16 * 1024);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private String recentLogsText() {
+        List<LogStore.Entry> all = LogStore.snapshot(null);
+        int from = Math.max(0, all.size() - 100);
+        StringBuilder sb = new StringBuilder();
+        for (int i = from; i < all.size(); i++) {
+            LogStore.Entry e = all.get(i);
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(e.timeText()).append(' ').append(e.level).append(' ')
+                    .append(LogStore.mask(e.displayMessage()));
+        }
+        String out = sb.toString();
+        // Cap ~16 KB, keeping the most recent lines.
+        while (out.length() > 16 * 1024) {
+            int nl = out.indexOf('\n');
+            if (nl < 0) { out = out.substring(out.length() - 16 * 1024); break; }
+            out = out.substring(nl + 1);
+        }
+        return out;
+    }
+
+    /** Validated report, or null (toast already shown). Title/description
+     *  are required and capped at 120 / 4000 characters. */
+    private JSONObject buildReport(EditText titleBox, EditText descBox,
+                                   android.widget.CheckBox diagCheck,
+                                   android.widget.CheckBox crashCheck,
+                                   android.widget.CheckBox logsCheck) {
+        String title = titleBox.getText().toString().trim();
+        String desc = descBox.getText().toString().trim();
+        if (title.isEmpty()) { toast("Please add a short title"); titleBox.requestFocus(); return null; }
+        if (desc.isEmpty()) { toast("Please describe the bug"); descBox.requestFocus(); return null; }
+        if (title.length() > 120) title = title.substring(0, 120);
+        if (desc.length() > 4000) desc = desc.substring(0, 4000);
+        JSONObject r = new JSONObject();
+        try {
+            r.put("id", java.util.UUID.randomUUID().toString());
+            r.put("leafHostId", Identity.leafHostId(this));
+            r.put("category", reportCategory);
+            r.put("title", title);
+            r.put("description", desc);
+            r.put("appVersion", "0.4.5");
+            r.put("createdAt", System.currentTimeMillis());
+            if (diagCheck.isChecked()) r.put("diagnostics", reportDiagnostics());
+            if (crashCheck.isChecked()) r.put("crashLog", lastCrashLog());
+            if (logsCheck.isChecked()) r.put("recentLogs", recentLogsText());
+        } catch (Exception ignored) {}
+        return r;
+    }
+
+    private String reportText(JSONObject r) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("LeafHost Bug Report\n");
+        sb.append("Category: ").append(r.optString("category")).append('\n');
+        sb.append("Title: ").append(r.optString("title")).append("\n\n");
+        sb.append(r.optString("description")).append('\n');
+        if (r.has("diagnostics")) {
+            sb.append("\nDiagnostics:\n").append(diagnosticsText()).append('\n');
+        } else {
+            sb.append("\nLeafHost ID: ").append(Identity.leafHostId(this))
+                    .append("\nApp version: LeafHost V0.4.5\n");
+        }
+        String crash = r.optString("crashLog", "");
+        if (r.has("crashLog")) {
+            sb.append("\nLast crash log:\n")
+                    .append(crash.isEmpty() ? "(no crash log found)" : crash).append('\n');
+        }
+        String logs = r.optString("recentLogs", "");
+        if (r.has("recentLogs")) {
+            sb.append("\nRecent logs (tokens masked):\n")
+                    .append(logs.isEmpty() ? "(no logs yet)" : logs).append('\n');
+        }
+        return sb.toString();
+    }
+
+    private View reportScreen() {
+        LinearLayout col = column();
+        col.addView(overlayHead("Report a Bug"));
+        int queued = RelayClient.queuedReportCount(this);
+        col.addView(pad(text("Tell the LeafHost Owner and Moderators what went "
+                + "wrong. Never paste bot tokens or passwords in a report."
+                + (queued > 0 ? "\n" + queued + " earlier report(s) are saved on "
+                        + "this device waiting to be sent." : ""),
+                13, Ui.muted(this), false), 0, 8, 0, 4));
+
+        LinearLayout card = sectionCard("CATEGORY");
+        String[] categories = {"Crash", "Bot not starting", "Packages", "Logs",
+                "Database", "Performance", "Other"};
+        final List<Button> chips = new ArrayList<>();
+        LinearLayout chipRow = null;
+        for (int i = 0; i < categories.length; i++) {
+            if (i % 3 == 0) {
+                chipRow = row();
+                chipRow.setPadding(0, dp(i == 0 ? 8 : 6), 0, 0);
+                card.addView(chipRow);
+            } else {
+                chipRow.addView(spacer(6));
+            }
+            final String cat = categories[i];
+            Button chip = chipBtn(cat, cat.equals(reportCategory), null);
+            chip.setOnClickListener(v -> {
+                reportCategory = cat;
+                for (Button b : chips) {
+                    styleReportChip(b, b.getText().toString().equals(reportCategory));
+                }
+            });
+            chips.add(chip);
+            chipRow.addView(chip, weightLp(36));
+        }
+        fillChipRow(chipRow, categories.length);
+        col.addView(card);
+
+        LinearLayout form = sectionCard("DETAILS");
+        form.addView(pad(text("Title (required, max 120 characters)",
+                13, Ui.text(this), true), 0, 8, 0, 4));
+        final EditText titleBox = reportField("Short summary of the bug", false, 120);
+        form.addView(titleBox, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        form.addView(pad(text("Description (required, max 4000 characters)",
+                13, Ui.text(this), true), 0, 12, 0, 4));
+        final EditText descBox = reportField(
+                "What happened? What did you expect? Steps to reproduce it…",
+                true, 4000);
+        form.addView(descBox, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(140)));
+        col.addView(form);
+
+        LinearLayout attach = sectionCard("ATTACH");
+        final android.widget.CheckBox diagCheck =
+                reportCheck("Attach diagnostics", true);
+        final android.widget.CheckBox crashCheck =
+                reportCheck("Attach last crash log", false);
+        final android.widget.CheckBox logsCheck =
+                reportCheck("Attach recent logs (tokens masked)", false);
+        attach.addView(diagCheck);
+        attach.addView(pad(text(diagnosticsText(), 12, Ui.muted(this), false),
+                0, 2, 0, 4));
+        attach.addView(crashCheck);
+        attach.addView(logsCheck);
+        col.addView(attach);
+
+        LinearLayout actions = column();
+        actions.setPadding(0, dp(14), 0, 0);
+        final Button submit = primaryBtn("Submit Report", null);
+        submit.setOnClickListener(v -> {
+            JSONObject report = buildReport(titleBox, descBox,
+                    diagCheck, crashCheck, logsCheck);
+            if (report == null) return;
+            final String title = report.optString("title");
+            final boolean configured = RelayClient.configured();
+            submit.setEnabled(false);
+            submit.setText(configured ? "Sending…" : "Saving…");
+            RelayClient.submitReport(this, report, sent -> runOnUiThread(() -> {
+                ActivityLog.record(this,
+                        sent ? "bug_report_submitted" : "bug_report_queued",
+                        "", title);
+                String message = sent
+                        ? "Thank you. Your bug report was sent to the LeafHost "
+                                + "Owner and Moderators."
+                        : configured
+                                ? "Could not send right now. Your report is saved "
+                                        + "on this device and will be sent to the "
+                                        + "LeafHost Owner and Moderators when the "
+                                        + "support service is reachable. You can also "
+                                        + "share or email the report now."
+                                : "Saved on this device and will be sent to the "
+                                        + "LeafHost Owner and Moderators when the "
+                                        + "support service is connected. You can also "
+                                        + "share or email the report now.";
+                new AlertDialog.Builder(this)
+                        .setTitle(sent ? "Report sent" : "Report saved")
+                        .setMessage(message)
+                        .setCancelable(false)
+                        .setPositiveButton("OK", (d, w) -> {
+                            overlay = null;
+                            showTab(TAB_SETTINGS);
+                        })
+                        .show();
+            }));
+        });
+        actions.addView(submit);
+        actions.addView(spacerH(8));
+        LinearLayout shareRow = row();
+        shareRow.addView(ghostBtn("Share Report", v -> {
+            JSONObject report = buildReport(titleBox, descBox,
+                    diagCheck, crashCheck, logsCheck);
+            if (report != null) {
+                shareText("[LeafHost Bug] " + report.optString("title"),
+                        reportText(report));
+            }
+        }), weightLp());
+        shareRow.addView(spacer(8));
+        shareRow.addView(ghostBtn("Copy Report", v -> {
+            JSONObject report = buildReport(titleBox, descBox,
+                    diagCheck, crashCheck, logsCheck);
+            if (report == null) return;
+            ClipboardManager cm = (ClipboardManager)
+                    getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText(
+                        "LeafHost bug report", reportText(report)));
+                toast("Report copied");
+            }
+        }), weightLp());
+        actions.addView(shareRow);
+        actions.addView(spacerH(8));
+        actions.addView(ghostBtn("Email Report", v -> {
+            JSONObject report = buildReport(titleBox, descBox,
+                    diagCheck, crashCheck, logsCheck);
+            if (report == null) return;
+            try {
+                Intent i = new Intent(Intent.ACTION_SENDTO,
+                        Uri.parse("mailto:j4kiteach@gmail.com"));
+                i.putExtra(Intent.EXTRA_SUBJECT,
+                        "[LeafHost Bug] " + report.optString("title"));
+                i.putExtra(Intent.EXTRA_TEXT, reportText(report));
+                startActivity(i);
+            } catch (Exception e) {
+                toast("No email app found. Use Share or Copy instead.");
+            }
+        }));
+        fullWidthButtons(actions);
+        col.addView(actions);
+        return scrollOf(col);
+    }
+
     private void checkUpdates() {
         toast("Checking for updates…");
         new Thread(() -> {
@@ -3029,10 +3364,10 @@ public class MainActivity extends Activity {
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(10000);
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
-                conn.setRequestProperty("User-Agent", "LeafHost/0.4.4");
+                conn.setRequestProperty("User-Agent", "LeafHost/0.4.5");
                 int code = conn.getResponseCode();
                 if (code == 404) {
-                    runOnUiThread(() -> toast("No public release yet. You are on V0.4.4."));
+                    runOnUiThread(() -> toast("No public release yet. You are on V0.4.5."));
                     return;
                 }
                 BufferedReader br = new BufferedReader(
@@ -3047,7 +3382,7 @@ public class MainActivity extends Activity {
                         "https://github.com/J4K-iTeach/LeafHost/releases");
                 runOnUiThread(() -> new AlertDialog.Builder(this)
                         .setTitle("LeafHost Update")
-                        .setMessage("Latest release: " + tag + "\nInstalled: V0.4.4")
+                        .setMessage("Latest release: " + tag + "\nInstalled: V0.4.5")
                         .setPositiveButton("Open release", (d, w) ->
                                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(html))))
                         .setNegativeButton("Later", null)
@@ -3129,7 +3464,7 @@ public class MainActivity extends Activity {
             + "Keep bot tokens secret. Never share them in code, logs, or screenshots.\n\n";
 
     private static final String PRIVACY_TEXT =
-            "LeafHost Privacy Policy (V0.4.4)\n\n"
+            "LeafHost Privacy Policy (V0.4.5)\n\n"
             + "No login is required. Your identity is a random LeafHost ID generated on this device. Losing the device, clearing app data, or performing a factory reset removes the identity unless you restore a backup containing it.\n\n"
             + "What stays on your phone: your bot code, environment secrets and tokens, local databases, logs, and installed packages. Environment secrets are never uploaded and are excluded from backups unless you explicitly enable that option.\n\n"
             + "Activity information: LeafHost records basic activity on this device, such as bots created, started, stopped, or crashed, packages installed, files imported or exported, and permission or backup changes, together with timestamps, your LeafHost ID, and bot name, language, and running state. When the LeafHost safety service is connected, this information may be sent to that service so that LeafHost moderators can review platform activity and enforce the rules. You may view and export your activity log in Settings.\n\n"
@@ -3139,7 +3474,7 @@ public class MainActivity extends Activity {
             + "Powered by J4K iTeach, Inc.\n\n";
 
     private static final String TERMS_TEXT =
-            "LeafHost Terms of Use (V0.4.4)\n\n"
+            "LeafHost Terms of Use (V0.4.5)\n\n"
             + "LeafHost is local hosting software. Your bots run on your phone using your processor, memory, storage, battery, and internet connection. Closing or swiping the app away does not stop running bots. Bots stop when you stop them, use Force Stop, the phone is off or out of battery, or there is no internet. Continuous uptime is not guaranteed.\n\n"
             + "No login is required. Your LeafHost ID is your identity, and you are responsible for keeping your device, backup folder, and bot tokens secure. A lost identity cannot be recovered without your backup.\n\n"
             + "Acceptable use: illegal activity, scams, phishing, stolen tokens or accounts, spam, malware, harassment, copyright abuse, and ban evasion are prohibited. You must follow the terms of Telegram, Discord, and every other platform your bots use. You are responsible for your bots and code, and you should only run code that you trust.\n\n"

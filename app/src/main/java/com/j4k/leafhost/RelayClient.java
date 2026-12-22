@@ -11,6 +11,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -33,6 +34,9 @@ import java.util.Set;
  * LeafHost ID, uploads disclosed activity metadata and the bot list
  * (name/language/running), fetches this user's own status, and uploads
  * bot files when the relay flags a pending review. See docs/RELAY_API.md.
+ * Bug reports (Settings > Report a Bug) POST to /v1/reports; while
+ * no relay is configured they queue on-device in report-queue.json
+ * (cap 20) and flush on the next sync. See docs/RELAY_API.md.
  *
  * While Identity.RELAY_URL is empty (or not https) every call is an
  * offline no-op and the app runs fully local. When configured, sync runs
@@ -49,6 +53,8 @@ public final class RelayClient {
     private static final long DEBOUNCE_MS = 5000;
     private static final int TIMEOUT_MS = 10000;
     private static final int MAX_RESPONSE_BYTES = 1024 * 1024;
+    static final int MAX_QUEUED_REPORTS = 20;
+    private static final Object REPORT_LOCK = new Object();
 
     private static final Handler HANDLER = new Handler(Looper.getMainLooper());
     private static final Object LOCK = new Object();
@@ -117,6 +123,172 @@ public final class RelayClient {
         }, "leafhost-relay-sync").start();
     }
 
+    // --------------------------------------------------------- bug reports
+
+    public interface ReportCallback {
+        /** sent=true: relay accepted it. sent=false: queued on-device. */
+        void onResult(boolean sent);
+    }
+
+    private static File reportQueueFile(Context c) {
+        return new File(c.getFilesDir(), "report-queue.json");
+    }
+
+    /** Read the on-device report queue (JSON array). Caller holds REPORT_LOCK. */
+    private static JSONArray readReportQueue(Context c) {
+        try {
+            File f = reportQueueFile(c);
+            if (!f.isFile() || f.length() == 0) return new JSONArray();
+            byte[] data = readFileCapped(f, 4 * 1024 * 1024);
+            if (data == null || data.length == 0) return new JSONArray();
+            return new JSONArray(new String(data, StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    /** Persist the queue atomically. Caller holds REPORT_LOCK. */
+    private static boolean writeReportQueue(Context c, JSONArray queue) {
+        try {
+            File f = reportQueueFile(c);
+            File tmp = new File(c.getFilesDir(), "report-queue.json.tmp");
+            try (OutputStream out = new FileOutputStream(tmp)) {
+                out.write(queue.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            if (tmp.renameTo(f)) return true;
+            // Rename can fail on some filesystems if the target exists.
+            if (f.exists()) f.delete();
+            return tmp.renameTo(f);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static byte[] readFileCapped(File f, long cap) {
+        try (InputStream in = new FileInputStream(f);
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                if (out.size() > cap) return null;
+            }
+            return out.toByteArray();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Persist a bug report to filesDir/report-queue.json (JSON array,
+     * capped at 20; oldest dropped first so the newest report is kept).
+     * Returns false only if the queue could not be written.
+     */
+    public static boolean queueReport(Context c, JSONObject report) {
+        if (c == null || report == null) return false;
+        try {
+            if (report.optString("id", "").isEmpty()) {
+                report.put("id", java.util.UUID.randomUUID().toString());
+            }
+        } catch (Exception ignored) {}
+        synchronized (REPORT_LOCK) {
+            JSONArray queue = readReportQueue(c);
+            queue.put(report);
+            while (queue.length() > MAX_QUEUED_REPORTS) queue.remove(0);
+            return writeReportQueue(c, queue);
+        }
+    }
+
+    /** Number of bug reports saved on this device waiting to be sent. */
+    public static int queuedReportCount(Context c) {
+        if (c == null) return 0;
+        synchronized (REPORT_LOCK) {
+            return readReportQueue(c).length();
+        }
+    }
+
+    /**
+     * Submit a bug report: immediate POST /v1/reports on a background
+     * thread when the relay is configured; otherwise (or on failure) the
+     * report is queued on-device and flushed by the next syncOnce.
+     * Callback (may be null) runs on the calling thread for the queued
+     * case, or on the background thread after a send attempt.
+     */
+    public static void submitReport(Context c, JSONObject report,
+                                    ReportCallback callback) {
+        if (c == null || report == null) {
+            if (callback != null) callback.onResult(false);
+            return;
+        }
+        final Context app = c.getApplicationContext();
+        try {
+            if (report.optString("id", "").isEmpty()) {
+                report.put("id", java.util.UUID.randomUUID().toString());
+            }
+            if (!report.has("leafHostId")) {
+                report.put("leafHostId", Identity.leafHostId(app));
+            }
+        } catch (Exception ignored) {}
+        if (!configured() || inNodeProcess(app)) {
+            queueReport(app, report);
+            if (callback != null) callback.onResult(false);
+            return;
+        }
+        new Thread(() -> {
+            boolean sent = false;
+            try {
+                postJson("/v1/reports", report);
+                sent = true;
+            } catch (Exception ignored) {
+                queueReport(app, report);
+                scheduleSync(app);
+            }
+            if (callback != null) {
+                try { callback.onResult(sent); } catch (Exception ignored) {}
+            }
+        }, "leafhost-report").start();
+    }
+
+    /** Flush queued bug reports: POST each, remove only on success. */
+    private static void flushReportQueue(Context c) {
+        JSONArray queue;
+        synchronized (REPORT_LOCK) {
+            queue = readReportQueue(c);
+        }
+        if (queue.length() == 0) return;
+        JSONArray remaining = new JSONArray();
+        for (int i = 0; i < queue.length(); i++) {
+            JSONObject report = queue.optJSONObject(i);
+            if (report == null) continue; // drop malformed entries
+            try {
+                if (!report.has("leafHostId")) {
+                    report.put("leafHostId", Identity.leafHostId(c));
+                }
+                postJson("/v1/reports", report);
+            } catch (Exception e) {
+                remaining.put(report);
+            }
+        }
+        synchronized (REPORT_LOCK) {
+            // Merge back anything queued while we were sending, so a
+            // report submitted mid-flush is never lost.
+            JSONArray current = readReportQueue(c);
+            java.util.Set<String> flushedIds = new HashSet<>();
+            for (int i = 0; i < queue.length(); i++) {
+                JSONObject q = queue.optJSONObject(i);
+                if (q != null) flushedIds.add(q.optString("id", ""));
+            }
+            for (int i = 0; i < current.length(); i++) {
+                JSONObject cur = current.optJSONObject(i);
+                if (cur != null && !flushedIds.contains(cur.optString("id", ""))) {
+                    remaining.put(cur);
+                }
+            }
+            while (remaining.length() > MAX_QUEUED_REPORTS) remaining.remove(0);
+            writeReportQueue(c, remaining);
+        }
+    }
+
     private static void syncOnce(Context c) throws Exception {
         String id = Identity.leafHostId(c);
 
@@ -126,6 +298,9 @@ public final class RelayClient {
             body.put("leafHostId", id);
             postJson("/v1/users/register", body);
         } catch (Exception ignored) {}
+
+        // 1b) Flush queued bug reports (remove each only on success).
+        try { flushReportQueue(c); } catch (Exception ignored) {}
 
         // 2) Upload unsynced disclosed activity metadata, then mark synced.
         try {
@@ -343,7 +518,7 @@ public final class RelayClient {
         conn.setConnectTimeout(TIMEOUT_MS);
         conn.setReadTimeout(TIMEOUT_MS);
         conn.setRequestProperty("Accept", "application/json");
-        conn.setRequestProperty("User-Agent", "LeafHost/0.3.1");
+        conn.setRequestProperty("User-Agent", "LeafHost/0.4.5");
         return conn;
     }
 

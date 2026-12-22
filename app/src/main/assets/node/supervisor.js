@@ -8,8 +8,17 @@
  *   <files>/node-state.json    supervisor -> main : {pid,running,errors}
  *   <files>/node-logs.log      supervisor -> main : botId\tlevel\tmessage
  * Stop is cooperative: main removes the bot from desired + writes
- * bots/<id>/.stop ; templates poll leafhost.shouldStop(). Force stop kills
- * the whole :node process from the main process.
+ * bots/<id>/.stop ; templates poll leafhost.shouldStop(). Restart is
+ * requested with a bots/<id>/.restart marker while the bot stays in
+ * desired. On stop/restart the supervisor calls the bot module's
+ * exported stop() when it provides one (the Telegraf template stops
+ * polling, the discord.js template destroys the client), clears the
+ * bot's require cache, and marks it stopped, all within one 100ms
+ * poll. Honest limit: bots share this in-process Node runtime, so
+ * arbitrary user code that ignores shouldStop() and exports no stop()
+ * cannot be force-killed from here; its timers/promises may keep
+ * running until they finish. Force stop kills the whole :node
+ * process from the main process.
  */
 const fs = require('fs');
 const path = require('path');
@@ -21,7 +30,9 @@ const DESIRED = path.join(FILES, 'node-desired.json');
 const STATE = path.join(FILES, 'node-state.json');
 const LOGFILE = path.join(FILES, 'node-logs.log');
 const als = new AsyncLocalStorage();
-const running = new Map(); // botId -> {startedAt, restarts, env, dir}
+const running = new Map(); // botId -> {startedAt, restarts, env, dir,
+                           //           gen, file, stopHook}
+let nextGen = 0;
 const errors = {};
 
 function clean(s) { return String(s == null ? '' : s).replace(/[\t\r\n]+/g, ' ').slice(0, 2000); }
@@ -123,6 +134,10 @@ global.leafhost = {
   shouldStop() {
     const s = als.getStore();
     if (!s) return false;
+    // A replaced instance (instant restart) must stop: its generation
+    // is no longer the running one.
+    const cur = running.get(s.botId);
+    if (!cur || cur.gen !== s.gen) return true;
     return fs.existsSync(path.join(s.dir, '.stop')) || !desiredSet.has(s.botId);
   },
   get perf() { return perfMode; },
@@ -205,6 +220,40 @@ function compileTs(dir, entryFilePath) {
   return path.join(buildDir,
     path.relative(dir, entryFilePath).replace(/\.ts$/, '.js'));
 }
+function clearBotCache(dir) {
+  // Fresh code on the next start: drop every cached module loaded
+  // from this bot's folder (entry, local modules, its node_modules,
+  // and compiled TypeScript output under .leafhost-build).
+  const prefix = dir.endsWith(path.sep) ? dir : dir + path.sep;
+  for (const key of Object.keys(require.cache)) {
+    if (key.startsWith(prefix)) delete require.cache[key];
+  }
+}
+function stopBot(botId) {
+  const st = running.get(botId);
+  if (!st) return false;
+  // Mark stopped first: shouldStop() turns true for the old instance
+  // at once, and a late crash report from it is generation-stale.
+  running.delete(botId);
+  writeState();
+  if (typeof st.stopHook === 'function') {
+    try {
+      // Run inside the bot's async context so leafhost.env/botDir and
+      // console routing resolve to this bot inside the hook.
+      const p = als.run({ botId, env: st.env, dir: st.dir, gen: st.gen },
+        () => st.stopHook());
+      if (p && typeof p.catch === 'function') {
+        p.catch(e => log(botId, 'WARN',
+          'Bot stop function reported an error: ' + (e && e.message)));
+      }
+    } catch (e) {
+      log(botId, 'WARN', 'Bot stop function reported an error: ' +
+        (e && e.message));
+    }
+  }
+  clearBotCache(st.dir);
+  return true;
+}
 function startBot(botId) {
   if (running.has(botId)) return;
   const dir = path.join(BOTS, botId);
@@ -212,12 +261,14 @@ function startBot(botId) {
   if (!entry) { log(botId, 'ERROR', 'No entry file found (index.js, src/index.js, package.json main). Choose an entry in bot Overview.'); errors[botId] = 'no entry file'; writeState(); return; }
   try { fs.unlinkSync(path.join(dir, '.stop')); } catch (e) {}
   const env = readEnv(dir);
-  const prev = running.get(botId);
-  running.set(botId, { startedAt: Date.now(), restarts: prev ? prev.restarts : 0, env, dir });
+  const gen = ++nextGen;
+  const st = { startedAt: Date.now(), restarts: 0, env, dir, gen,
+    file: entry.file, stopHook: null };
+  running.set(botId, st);
   delete errors[botId];
   writeState();
   log(botId, 'INFO', 'Node bot starting (' + path.relative(dir, entry.file) + ')');
-  als.run({ botId, env, dir }, () => {
+  als.run({ botId, env, dir, gen }, () => {
     try {
       for (const k of Object.keys(env)) process.env[k] = env[k];
       process.env.LEAFHOST_PERF = perfMode;
@@ -233,19 +284,32 @@ function startBot(botId) {
         }
       } catch (e) {}
       const file = entry.ts ? compileTs(dir, entry.file) : entry.file;
-      delete require.cache[require.resolve(file)];
+      st.file = file;
+      clearBotCache(dir);
       const mod = require(file);
+      // Stop contract: module.exports = { stop } (or a default export
+      // with stop, or onStop). Templates stop Telegraf polling /
+      // destroy the discord.js client from here.
+      const hook = mod && (mod.stop || mod.onStop ||
+        (mod.default && (mod.default.stop || mod.default.onStop)));
+      if (typeof hook === 'function') st.stopHook = hook;
       if (mod && typeof mod.start === 'function') {
         const p = mod.start();
-        if (p && typeof p.catch === 'function') p.catch(e => botCrashed(botId, e));
+        if (p && typeof p.catch === 'function') {
+          p.catch(e => botCrashed(botId, e, gen));
+        }
       }
-    } catch (e) { botCrashed(botId, e); }
+    } catch (e) { botCrashed(botId, e, gen); }
   });
 }
-function botCrashed(botId, e) {
+function botCrashed(botId, e, gen) {
   const st = running.get(botId);
+  // A crash from a replaced/stopped instance must not kill the
+  // newer run or schedule an auto-restart for it.
+  if (gen != null && (!st || st.gen !== gen)) return;
   const restarts = st ? st.restarts : 0;
   running.delete(botId);
+  if (st) clearBotCache(st.dir);
   errors[botId] = String(e && e.message ? e.message : e);
   log(botId, 'ERROR', 'Bot crashed: ' + errors[botId]);
   writeState();
@@ -254,9 +318,9 @@ function botCrashed(botId, e) {
     log(botId, 'WARN', 'Auto-restart ' + (restarts + 1) + '/5 in ' + (delay / 1000) + 's');
     setTimeout(() => {
       if (!desiredSet.has(botId)) return;
-      running.set(botId, { startedAt: 0, restarts: restarts + 1, env: {}, dir: path.join(BOTS, botId) });
-      // startBot sees existing entry; clear placeholder first
-      running.delete(botId);
+      // Already running again (manual start/restart beat the backoff):
+      // do not restart it a second time.
+      if (running.has(botId)) return;
       startBot(botId);
       const cur = running.get(botId);
       if (cur) cur.restarts = restarts + 1;
@@ -265,12 +329,12 @@ function botCrashed(botId, e) {
 }
 process.on('uncaughtException', e => {
   const s = als.getStore();
-  if (s) botCrashed(s.botId, e);
+  if (s) botCrashed(s.botId, e, s.gen);
   else { log('leafhost', 'ERROR', 'Node supervisor error: ' + (e && e.message)); writeState(); }
 });
 process.on('unhandledRejection', e => {
   const s = als.getStore();
-  if (s) botCrashed(s.botId, e instanceof Error ? e : new Error(String(e)));
+  if (s) botCrashed(s.botId, e instanceof Error ? e : new Error(String(e)), s.gen);
   else log('leafhost', 'ERROR', 'Node unhandled rejection: ' + String(e));
 });
 
@@ -278,19 +342,32 @@ function poll() {
   const desired = readJson(DESIRED, { bots: [] });
   if (desired.perf) perfMode = desired.perf;
   desiredSet = new Set(desired.bots || []);
+  // Restart markers first: the bot stays in desired, so stop the old
+  // instance (stop hook + cache clear) and start a fresh one in the
+  // same poll. The marker is consumed either way.
+  for (const id of desiredSet) {
+    const marker = path.join(BOTS, id, '.restart');
+    if (fs.existsSync(marker)) {
+      try { fs.unlinkSync(marker); } catch (e) {}
+      log(id, 'INFO', 'Restarting bot');
+      stopBot(id);
+      startBot(id);
+    }
+  }
   for (const id of desiredSet) if (!running.has(id)) startBot(id);
   for (const id of Array.from(running.keys())) {
     if (!desiredSet.has(id)) {
-      log(id, 'WARN', 'Stop requested (cooperative; force stop kills Node process)');
-      running.delete(id);
-      writeState();
+      // Stale restart marker for a stopped bot: consume it so a
+      // later start is a plain start, not an immediate restart.
+      try { fs.unlinkSync(path.join(BOTS, id, '.restart')); } catch (e) {}
+      stopBot(id);
     }
   }
 }
 log('leafhost', 'OK', 'Node ' + process.version + ' engine ready');
 writeState();
 poll();
-setInterval(poll, 500);
+setInterval(poll, 100);
 setInterval(writeState, 2000);
 // Keep event loop alive even with zero bots.
 setInterval(() => {}, 60000);
