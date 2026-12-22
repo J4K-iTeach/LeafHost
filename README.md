@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.png" alt="LeafHost banner" width="100%">
+  <img src="docs/assets/banner.svg" alt="LeafHost banner" width="100%">
 </p>
 
 <h1 align="center">LeafHost</h1>
