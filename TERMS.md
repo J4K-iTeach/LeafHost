@@ -1,4 +1,4 @@
-# LeafHost Terms of Use (V0.3.1)
+# LeafHost Terms of Use (V0.4.7)
 
 Powered by J4K iTeach, Inc.
 
@@ -25,9 +25,14 @@ storage).
 ## Enforcement, roles, appeal
 
 - **Moderators** can review reports/activity, warn users, and temporarily
-  suspend. They cannot permanently ban or manage Moderators.
-- The **Owner** can additionally permanently ban/unban and appoint/remove
-  Moderators.
+  suspend. They cannot permanently ban or manage Moderators. For
+  investigation they may request a bot's file list, view a bot file,
+  request or follow masked live logs, and start, stop or restart a bot
+  remotely (see PRIVACY.md).
+- The **Owner** can additionally permanently ban/unban, appoint/remove
+  Moderators, and edit a bot file remotely; every remote edit keeps an
+  on-device `.bak` backup and an activity-log entry. Moderators cannot
+  edit files.
 - Moderation is done in a separate **private LeafHost Admin app** for the
   Owner/Moderators, against a private relay. Neither is part of this
   public user app, which contains no moderation panel or credential.
@@ -38,8 +43,11 @@ storage).
 
 ## Moderation and encryption
 
-As disclosed in PRIVACY.md, activity metadata and reported bot files can
-be reviewed by the Owner/Moderators; env secrets never leave your phone. Relay
+As disclosed in PRIVACY.md, activity metadata, reported bot files,
+requested file lists/views and masked live-log tails of running bots can
+be reviewed by the Owner/Moderators, who may also start, stop or restart
+a bot remotely (file edit is Owner-only, with an on-device backup); env
+secrets never leave your phone. Relay
 data is encrypted in transit and at rest, but LeafHost is not end-to-end
 private from platform moderation.
 

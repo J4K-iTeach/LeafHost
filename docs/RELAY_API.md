@@ -35,15 +35,23 @@ every 60 s while the app process and/or the RuntimeService foreground
 service is alive (one scheduler for both, in-flight dedupe, exponential
 backoff to 5 min on failure, no log spam), so the Admin panel can show
 the user online.
+The command queue is polled at the end of each sync and after every
+successful heartbeat; live-log tails upload after each heartbeat.
+Remote edits write a `.bak` backup first and record a
+`remote_file_edited` activity event; remote start/stop/restart record
+`remote_bot_start` / `remote_bot_stop` / `remote_bot_restart`.
 
 | Method | Path | Body / response |
 |---|---|---|
 | POST | `/v1/users/register` | `{leafHostId}` — idempotent, on every launch |
 | POST | `/v1/users/heartbeat` | `{leafhostId, runningBots, appVersion, platform}` — every 60 s while app/foreground service alive; `runningBots` is the count of running/starting bots, `platform` is `"android"` |
 | POST | `/v1/activity` | `{leafHostId, events:[{id,t,type,bot,detail}]}` — unsynced disclosed metadata, max 200 per batch; events are marked synced on-device only after a 2xx. Dedupe server-side by event `id` |
-| POST | `/v1/bots` | `{leafHostId, bots:[{name,language,running}]}` — bot list metadata only, never code/env |
+| POST | `/v1/bots` | `{leafHostId, bots:[{id,name,platform,language,running}]}` — bot list metadata only, never code/env; `id` addresses moderation commands |
 | GET | `/v1/me/status?leafHostId=<id>` | `{state, reason, until, pendingReview}` — see below |
 | POST | `/v1/review/upload` | `{leafHostId, reviewId, files:[{path,contentBase64}]}` — flagged bot files, see review rules |
+| GET | `/v1/device/commands?leafhostId=<id>` | Moderation command queue poll (launch/sync + every 60 s heartbeat): `{commands:[{id,type,botId,path,content}]}` oldest first, max 20; types `request_directory`, `view_file`, `edit_file` (Owner-created only), `stop_bot`, `start_bot`, `restart_bot`, `request_logs`. Delivered commands are not redelivered for 5 minutes (lease) and expire after 7 days |
+| POST | `/v1/device/commands/{id}/complete` | `{leafhostId, status:"completed"|"failed", result, files?:[{path,type,size,modifiedAt}], content?, logs?:[lines], error?}` — caps: 500 tree entries, 256 KB file content, 500 log lines; env/secret paths dropped/rejected, content and logs secret-masked. Idempotent: the first completion wins |
+| POST | `/v1/logs` | `{leafhostId, botId, lines:[...]}` — masked live-log tail of a running bot (app sends max 100 lines on each heartbeat); relay overlap-merges snapshots and keeps the latest 500 lines per bot |
 | POST | `/v1/reports` (alias `/api/reports`) | Bug report from Settings > Report a Bug: `{leafHostId, category, title, description, diagnostics?, crashLog?, recentLogs?}` — caps: title 120, description 4000, logs 16 KB each; token-like secrets scrubbed server-side; rate-limited per device/IP. Queued on-device while the relay is unreachable and flushed on sync |
 
 ### Status response
@@ -92,6 +100,9 @@ calls them and contains no code or credential for them.
 | GET | `/v1/users/{id}/activity` | Owner/Mod | Activity metadata timeline |
 | GET | `/v1/review` | Owner/Mod | Review queue (reports/violations) |
 | GET | `/v1/review/{id}/files` | Owner/Mod | Uploaded bot files (never env) |
+| POST | `/v1/users/{id}/commands` | Owner/Mod (`edit_file` Owner only) | Queue a moderation command `{type, botId, path?, content?}`; env/secret paths rejected |
+| GET | `/v1/users/{id}/commands?status=&botId=&limit=` | Owner/Mod | Command list newest first, with `result`, `files`, `content`, `logs`, `error`, `status` (`pending|delivered|completed|failed|expired`) |
+| GET | `/v1/users/{id}/logs?botId=&limit=` | Owner/Mod | Masked live-log tail per bot (latest 500 lines retained); omit `botId` for all bots |
 | POST | `/v1/users/{id}/warn` | Owner/Mod | Warning `{reason}` |
 | POST | `/v1/users/{id}/suspend` | Owner/Mod | Temporary suspend `{until, reason}` (Mod max 7d) |
 | POST | `/v1/users/{id}/ban` | Owner | Permanent ban `{reason}` |
@@ -106,6 +117,9 @@ calls them and contains no code or credential for them.
 ## Rules enforced server-side
 
 - Moderators: no permanent ban, no Moderator management, suspend max 7 days.
+- Moderators: no `edit_file` commands (Owner only); file list/view, log
+  requests and remote start/stop/restart are Owner+Moderator. Every command
+  creation and completion is audit-logged.
 - Every moderation action writes an audit entry (actor, action, target,
   time, reason) that the actor cannot edit.
 - Env secrets/tokens are never accepted by any endpoint.

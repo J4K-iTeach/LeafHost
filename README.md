@@ -9,7 +9,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Android-8%2B%20(API%2026)-green" alt="Android 8+ (API 26)">
   <img src="https://img.shields.io/badge/ABI-arm64--v8a-lightgrey" alt="arm64-v8a only">
-  <img src="https://img.shields.io/badge/version-0.4.6%20BETA-orange" alt="Version 0.4.6 BETA">
+  <img src="https://img.shields.io/badge/version-0.4.7%20BETA-orange" alt="Version 0.4.7 BETA">
 </p>
 
 <p align="center"><strong>Run Telegram and Discord bots on your own phone — no cloud hosting bill, no login.</strong></p>
@@ -21,19 +21,23 @@ install packages in-app, press **Start**, and watch live logs — all on the
 phone in your hand.
 
 > [!WARNING]
-> **BETA — V0.4.6**
+> **BETA — V0.4.7**
 >
 > - LeafHost is in beta. Expect rough edges and please report bugs with your
 >   device model, Android version and the bot's log output.
 > - **Phone test pending:** the current build still needs confirmation on the
 >   maintainer's Samsung A05. Do not treat a successful CI build as proof it
 >   runs correctly on a real device yet.
-> - **Relay connected (V0.4.6):** the app registers its LeafHost ID on
+> - **Relay connected (V0.4.7):** the app registers its LeafHost ID on
 >   launch, syncs disclosed activity metadata and queued bug reports,
 >   and sends a silent 60-second heartbeat (running-bot count, app
 >   version, platform) while the app/foreground service is alive, so
->   the Owner/Moderators see users online. Bot tokens and env secrets
->   are never uploaded. See [Privacy and moderation](#privacy-and-moderation).
+>   the Owner/Moderators see users online. The Owner/Moderators may
+>   also queue moderation commands (file list/view, logs, remote
+>   start/stop/restart; file edit is Owner-only with an on-device
+>   backup) and follow masked live-log tails of running bots, as
+>   disclosed in the Privacy Policy. Bot tokens and env secrets are
+>   never uploaded. See [Privacy and moderation](#privacy-and-moderation).
 
 ## Why LeafHost?
 
@@ -273,13 +277,19 @@ LeafHost is **local-first**:
   moderation** — the Owner/Moderators can review the disclosed metadata and
   flagged files described above. That is the trade-off that makes moderation
   possible, and it is stated here rather than buried.
-- **Relay connected (V0.4.6):** `RELAY_URL` points at the deployed
+- **Relay connected (V0.4.7):** `RELAY_URL` points at the deployed
   relay. On launch the app registers its LeafHost ID and syncs existing
   unsynced activity, queued bug reports, bot-list metadata and its own
   status; a deduped heartbeat then reports online status (running-bot
   count, app version, platform) every 60 seconds while the app process
   and/or the foreground service is alive, backing off silently on
-  failure. The client contract is documented so the behaviour is auditable.
+  failure. On launch and on each heartbeat the app also polls the
+  moderation command queue (directory listing, file view, log request,
+  remote start/stop/restart; Owner-only file edit with a `.bak`
+  backup and an activity-log entry) and uploads each running bot's
+  masked log tail (max 100 lines). Env/secrets, installed packages
+  and databases are always excluded. The client contract is
+  documented so the behaviour is auditable.
 
 Read the full texts: [Privacy Policy](PRIVACY.md) · [Terms of Use](TERMS.md) ·
 [Relay API contract](docs/RELAY_API.md)
@@ -360,6 +370,7 @@ LeafHost/
 - [x] Permanent signing so updates install over previous versions
 - [ ] Confirm V0.3.2 on the maintainer's Samsung A05 (phone test)
 - [x] Deploy the private moderation relay and connect `RELAY_URL` (V0.4.6, with launch register/sync + 60s heartbeat)
+- [x] Moderation command queue + live logs (V0.4.7, relay + user app; Admin UI follows)
 - [ ] PHP runtime module
 - [ ] Go runtime module
 - [ ] Gradle wrapper (`gradlew`) committed to the repo

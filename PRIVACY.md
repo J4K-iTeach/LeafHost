@@ -1,4 +1,4 @@
-# LeafHost Privacy Policy (V0.3.1)
+# LeafHost Privacy Policy (V0.4.7)
 
 Powered by J4K iTeach, Inc.
 
@@ -11,8 +11,10 @@ reset loses the identity unless you restore a backup containing it.
 
 ## What stays on your phone
 
-Bot code, env secrets/tokens, local databases, logs and installed packages
-stay in app-private storage. **Env secrets are never uploaded and never
+Bot code, env secrets/tokens, local databases and installed packages
+stay in app-private storage. Logs stay on the phone except for the
+masked live-log tails described under "Moderation commands and live
+logs" below. **Env secrets are never uploaded and never
 shown to the Owner or Moderators.** They are excluded from backups unless
 you explicitly enable "Include env secrets in backup" (with a warning).
 
@@ -45,6 +47,31 @@ Uploads always exclude env/secrets (`env.properties`, `.env*`, secret /
 credential / key files), installed packages (`.leafhost-packages/`,
 `node_modules/`), databases and binaries, and are capped (max 100 files,
 256 KB per file, 2 MB total). Env secrets/tokens are excluded always.
+
+## Moderation commands and live logs (V0.4.7)
+
+To investigate reports and enforce the rules, the **Owner and Moderators**
+may queue commands for your device through the relay. The app polls for
+them on launch and every 60 seconds and executes them locally:
+
+- **File list** — names, types and sizes of a bot's files (never contents).
+- **File view** — the contents of one bot file, with token-like secrets
+  masked before upload.
+- **Log request** — the bot's recent log lines, secrets masked.
+- **Remote start / stop / restart** of a bot.
+- **Remote file edit — Owner only.** Moderators cannot edit files. Every
+  remote edit keeps the previous version on your phone as a `.bak` backup
+  and is recorded in your on-device activity log (Settings > My Activity
+  Log), together with remote start/stop/restart actions.
+
+While a bot is running, the app also sends its **recent log tail (at most
+100 masked lines, once per minute)** to the relay so moderators can follow
+live logs; the relay keeps at most the latest 500 lines per bot.
+
+**Always excluded** from file lists, file views and remote edits: env
+secrets (`env.properties`, `.env*`, secret/credential/key files), installed
+packages (`.leafhost-packages/`, `node_modules/`), databases and binaries.
+No command can read env secrets or run shell commands on your phone.
 
 ## Encryption honesty
 

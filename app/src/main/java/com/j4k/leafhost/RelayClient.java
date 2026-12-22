@@ -15,11 +15,13 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -37,6 +39,20 @@ import java.util.Set;
  * Bug reports (Settings > Report a Bug) POST to /v1/reports; while
  * no relay is configured they queue on-device in report-queue.json
  * (cap 20) and flush on the next sync. See docs/RELAY_API.md.
+ *
+ * V0.4.7 command queue + live logs (disclosed in Privacy/Terms): the
+ * Owner/Moderators may queue moderation commands for this device
+ * (request_directory, view_file, stop_bot, start_bot, restart_bot,
+ * request_logs; edit_file is Owner-only on the relay). This client
+ * polls GET /v1/device/commands on launch/sync and on every 60s
+ * heartbeat, executes each command locally, and POSTs the result to
+ * /v1/device/commands/:id/complete. Env/secrets, installed packages
+ * and databases are always excluded from directory trees and file
+ * view/edit, file content and logs are token-masked before upload,
+ * and a remote edit keeps a .bak backup and writes an activity-log
+ * entry. While a bot runs, its masked log tail (max 100 lines) is
+ * uploaded to POST /v1/logs on each heartbeat so moderators can
+ * follow live logs. No command can read env/secrets or run shell.
  *
  * Identity.RELAY_URL points at the deployed relay by default (V0.4.6).
  * On every main-process launch the app registers its LeafHost ID and
@@ -58,9 +74,15 @@ public final class RelayClient {
     private static final int TIMEOUT_MS = 10000;
     private static final int MAX_RESPONSE_BYTES = 1024 * 1024;
     static final int MAX_QUEUED_REPORTS = 20;
+    // Command queue + live logs (V0.4.7) caps. The relay enforces the
+    // same limits server-side; these keep uploads small on mobile data.
+    static final int MAX_TREE_ENTRIES = 500;
+    static final long MAX_COMMAND_FILE_BYTES = 256 * 1024;
+    static final int MAX_COMMAND_LOG_LINES = 200;
+    static final int MAX_HEARTBEAT_LOG_LINES = 100;
     private static final Object REPORT_LOCK = new Object();
 
-    public static final String APP_VERSION = "0.4.6";
+    public static final String APP_VERSION = "0.4.7";
     private static final long HEARTBEAT_MS = 60_000L;
     private static final long HEARTBEAT_MAX_BACKOFF_MS = 5 * 60_000L;
 
@@ -162,6 +184,11 @@ public final class RelayClient {
                     body.put("platform", "android");
                     postJson("/v1/users/heartbeat", body);
                     ok = true;
+                    // Relay reachable: execute any queued moderation
+                    // commands, then push masked live-log tails for
+                    // running bots. Both best-effort, never throw.
+                    try { pollCommands(app); } catch (Exception ignored) {}
+                    try { uploadLiveLogs(app); } catch (Exception ignored) {}
                 } catch (Exception ignored) {
                     // Silent: no log spam for a dead relay / no internet.
                 }
@@ -453,12 +480,15 @@ public final class RelayClient {
             }
         } catch (Exception ignored) {}
 
-        // 3) Bot list metadata (name/language/running only, never code/env).
+        // 3) Bot list metadata (id/name/platform/language/running only,
+        // never code/env). The id lets Admin queue commands per bot.
         try {
             JSONArray bots = new JSONArray();
             for (BotStore.Bot b : BotStore.list(c)) {
                 JSONObject j = new JSONObject();
+                j.put("id", b.id == null ? "" : b.id);
                 j.put("name", b.name == null ? "" : b.name);
+                j.put("platform", b.platform == null ? "" : b.platform);
                 j.put("language", b.language == null ? "" : b.language);
                 j.put("running", BotEngine.isRunning(b.id));
                 bots.put(j);
@@ -483,6 +513,10 @@ public final class RelayClient {
             uploadReviewFiles(c, id, review.optString("reviewId", review.optString("id", "")),
                     review.optString("botName", ""));
         }
+
+        // 5) Moderation command queue: poll + execute on launch/sync
+        // (the 60s heartbeat polls too). Best-effort.
+        try { pollCommands(c); } catch (Exception ignored) {}
     }
 
     private static long parseUntil(JSONObject status) {
@@ -576,21 +610,43 @@ public final class RelayClient {
     private static boolean isExcludedDir(String name) {
         String n = name.toLowerCase(Locale.US);
         return n.equals("node_modules") || n.equals(".leafhost-packages")
-                || n.equals("__pycache__") || n.equals(".git");
+                || n.equals("__pycache__") || n.equals(".git")
+                || n.equals(".leafhost-build") || n.equals(".dex-opt")
+                || n.equals(".venv") || n.equals("venv")
+                || n.equals(".idea") || n.equals("libs");
     }
 
     private static boolean isExcludedFile(String name) {
         String n = name.toLowerCase(Locale.US);
         if (n.equals("env.properties") || n.equals(".env")
-                || n.startsWith(".env.") || n.contains("secret")
-                || n.startsWith("credentials") || n.startsWith("id_rsa")
-                || n.startsWith("token")) return true;
+                || n.startsWith(".env.") || n.endsWith(".env")
+                || n.contains("secret") || n.contains("password")
+                || n.contains("credential") || n.startsWith("id_rsa")
+                || n.startsWith("id_ed25519") || n.startsWith("id_ecdsa")
+                || n.contains("token") || n.equals(".npmrc")
+                || n.equals(".pypirc")
+                || (n.startsWith("service-account") && n.endsWith(".json"))
+                || n.equals(".stop") || n.equals(".restart")) return true;
         return n.endsWith(".key") || n.endsWith(".pem") || n.endsWith(".p12")
-                || n.endsWith(".keystore") || n.endsWith(".jks")
+                || n.endsWith(".pfx") || n.endsWith(".keystore")
+                || n.endsWith(".jks")
                 || n.endsWith(".db") || n.endsWith(".sqlite")
-                || n.endsWith(".sqlite3") || n.endsWith(".jar")
+                || n.endsWith(".sqlite3") || n.endsWith(".db-journal")
+                || n.endsWith(".db-wal") || n.endsWith(".db-shm")
+                || n.endsWith(".jar")
                 || n.endsWith(".zip") || n.endsWith(".pyc")
                 || n.endsWith(".so") || n.endsWith(".node");
+    }
+
+    /** True when any path segment is an excluded dir or the file itself
+     *  is an excluded (env/secret/package/database/binary) file. */
+    private static boolean isExcludedPath(String rel) {
+        if (rel == null) return true;
+        String[] parts = rel.replace('\\', '/').split("/");
+        for (int i = 0; i < parts.length - 1; i++) {
+            if (isExcludedDir(parts[i])) return true;
+        }
+        return parts.length == 0 || isExcludedFile(parts[parts.length - 1]);
     }
 
     private static String relPath(File root, File f) {
@@ -613,6 +669,358 @@ public final class RelayClient {
             return out.toByteArray();
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    // ------------------------------------------ command queue + live logs
+
+    /**
+     * Poll GET /v1/device/commands?leafhostId= and execute each queued
+     * moderation command, POSTing its result to
+     * /v1/device/commands/:id/complete. Called on launch/sync and on
+     * every heartbeat. One failing command never blocks the rest; a
+     * command whose completion POST fails is redelivered by the relay
+     * after its lease expires.
+     */
+    private static void pollCommands(Context c) throws Exception {
+        String id = Identity.leafHostId(c);
+        JSONObject resp = getJson("/v1/device/commands?leafhostId="
+                + URLEncoder.encode(id, "UTF-8"));
+        JSONArray commands = resp.optJSONArray("commands");
+        if (commands == null) return;
+        for (int i = 0; i < commands.length(); i++) {
+            JSONObject cmd = commands.optJSONObject(i);
+            if (cmd == null) continue;
+            String cmdId = cmd.optString("id", "");
+            if (cmdId.isEmpty()) continue;
+            JSONObject complete;
+            try {
+                complete = executeCommand(c, cmd);
+            } catch (Exception e) {
+                complete = failedResult("Command failed: "
+                        + String.valueOf(e.getMessage()));
+            }
+            try {
+                complete.put("leafhostId", id);
+                postJson("/v1/device/commands/"
+                        + URLEncoder.encode(cmdId, "UTF-8") + "/complete",
+                        complete);
+            } catch (Exception ignored) {
+                // Relay redelivers after the lease; edit_file keeps a
+                // .bak, so a repeated apply is recoverable.
+            }
+        }
+    }
+
+    private static JSONObject failedResult(String error) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("status", "failed");
+        body.put("error", LogStore.mask(error == null ? "failed" : error));
+        return body;
+    }
+
+    private static JSONObject okResult(String result) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("status", "completed");
+        body.put("result", result == null ? "" : result);
+        return body;
+    }
+
+    /** Resolve a command's botId: exact bot id first, then bot name. */
+    private static BotStore.Bot findBot(Context c, String botId) {
+        if (botId == null || botId.isEmpty()) return null;
+        BotStore.Bot byName = null;
+        for (BotStore.Bot b : BotStore.list(c)) {
+            if (botId.equals(b.id)) return b;
+            if (byName == null && botId.equalsIgnoreCase(
+                    b.name == null ? "" : b.name)) byName = b;
+        }
+        return byName;
+    }
+
+    private static JSONObject executeCommand(Context c, JSONObject cmd)
+            throws Exception {
+        String type = cmd.optString("type", "");
+        String botId = cmd.optString("botId", "");
+        String path = cmd.isNull("path") ? "" : cmd.optString("path", "");
+        BotStore.Bot bot = findBot(c, botId);
+        if (bot == null || bot.dir == null || !bot.dir.isDirectory()) {
+            return failedResult("Bot not found on this device: " + botId);
+        }
+        switch (type) {
+            case "request_directory": {
+                File root = bot.dir;
+                String rel = path == null ? "" : path.trim();
+                if (!rel.isEmpty()) {
+                    if (isExcludedPath(rel)) {
+                        return failedResult("Path is excluded (env/secrets, "
+                                + "packages and databases are never listed): "
+                                + rel);
+                    }
+                    root = BotStore.safeResolve(bot, rel);
+                    if (root == null || !root.isDirectory()) {
+                        return failedResult("Folder not found: " + rel);
+                    }
+                }
+                JSONArray files = new JSONArray();
+                int[] count = {0};
+                collectTree(bot.dir, root, 0, files, count);
+                JSONObject body = okResult(count[0] + " entries in "
+                        + bot.name + (rel.isEmpty() ? "" : "/" + rel)
+                        + " (env/secrets, packages, databases excluded)");
+                body.put("files", files);
+                return body;
+            }
+            case "view_file": {
+                File f = resolveCommandFile(bot, path);
+                if (f == null) return failedResult(excludedOrUnsafe(path));
+                if (!f.isFile()) return failedResult("File not found: " + path);
+                if (f.length() > MAX_COMMAND_FILE_BYTES) {
+                    return failedResult("File too large to view (" + f.length()
+                            + " bytes, max " + MAX_COMMAND_FILE_BYTES + "): "
+                            + path);
+                }
+                byte[] data = readFileCapped(f, MAX_COMMAND_FILE_BYTES);
+                if (data == null) return failedResult("Could not read: " + path);
+                if (looksBinary(data)) {
+                    return failedResult("Binary file cannot be viewed: " + path);
+                }
+                JSONObject body = okResult(path + " (" + data.length
+                        + " bytes, secrets masked)");
+                body.put("content", LogStore.mask(
+                        new String(data, StandardCharsets.UTF_8)));
+                return body;
+            }
+            case "edit_file": {
+                if (!cmd.has("content") || cmd.isNull("content")) {
+                    return failedResult("edit_file content missing");
+                }
+                String content = cmd.optString("content", "");
+                if (content.getBytes(StandardCharsets.UTF_8).length
+                        > MAX_COMMAND_FILE_BYTES) {
+                    return failedResult("Edited content too large (max "
+                            + MAX_COMMAND_FILE_BYTES + " bytes)");
+                }
+                File f = resolveCommandFile(bot, path);
+                if (f == null) return failedResult(excludedOrUnsafe(path));
+                if (f.isDirectory()) {
+                    return failedResult("Path is a folder: " + path);
+                }
+                File parent = f.getParentFile();
+                if (parent != null && !parent.exists()) parent.mkdirs();
+                String backupNote = "new file";
+                if (f.isFile()) {
+                    // Always keep the previous version as <file>.bak so
+                    // a remote edit is recoverable on-device.
+                    File bak = new File(parent, f.getName() + ".bak");
+                    copyFile(f, bak);
+                    backupNote = "backup " + path + ".bak";
+                }
+                File tmp = new File(parent, f.getName() + ".leafhost-tmp");
+                try (OutputStream out = new FileOutputStream(tmp)) {
+                    out.write(content.getBytes(StandardCharsets.UTF_8));
+                }
+                if (!tmp.renameTo(f)) {
+                    if (f.exists()) f.delete();
+                    if (!tmp.renameTo(f)) {
+                        tmp.delete();
+                        return failedResult("Could not write: " + path);
+                    }
+                }
+                ActivityLog.record(c, "remote_file_edited", bot.id,
+                        bot.name + " " + path + " (" + backupNote
+                        + ", by LeafHost Owner)");
+                LogStore.add(bot.id, "INFO", "File edited by LeafHost Owner: "
+                        + path + " (" + backupNote + ")");
+                boolean running = BotEngine.isRunning(bot.id);
+                return okResult("Edited " + path + " (" + backupNote + ")"
+                        + (running ? ". Bot is running; restart it to apply."
+                                   : ""));
+            }
+            case "stop_bot": {
+                boolean wasRunning = BotEngine.isRunning(bot.id);
+                BotEngine.stop(c, bot);
+                ActivityLog.record(c, "remote_bot_stop", bot.id,
+                        bot.name + " (by LeafHost moderation)");
+                LogStore.add(bot.id, "INFO",
+                        "Bot stopped by LeafHost moderation");
+                return okResult(wasRunning
+                        ? "Stopped " + bot.name
+                        : bot.name + " was already stopped");
+            }
+            case "start_bot":
+            case "restart_bot": {
+                if (Identity.isBanned(c)) {
+                    return failedResult("This LeafHost ID is "
+                            + (Identity.isPermanentBan(c)
+                                ? "permanently banned" : "suspended")
+                            + "; bots cannot start");
+                }
+                if (!bot.runtimeReady()) {
+                    return failedResult(bot.languageLabel()
+                            + " runtime module is not available yet");
+                }
+                if ("restart_bot".equals(type)) {
+                    BotEngine.restart(c, bot);
+                    ActivityLog.record(c, "remote_bot_restart", bot.id,
+                            bot.name + " (by LeafHost moderation)");
+                    LogStore.add(bot.id, "INFO",
+                            "Bot restarted by LeafHost moderation");
+                    return okResult("Restarting " + bot.name);
+                }
+                boolean already = BotEngine.isRunning(bot.id);
+                boolean started = BotEngine.start(c, bot, false);
+                ActivityLog.record(c, "remote_bot_start", bot.id,
+                        bot.name + " (by LeafHost moderation)");
+                LogStore.add(bot.id, "INFO",
+                        "Bot started by LeafHost moderation");
+                return okResult(already || !started
+                        ? bot.name + " is already running"
+                        : "Starting " + bot.name);
+            }
+            case "request_logs": {
+                JSONArray lines = tailLogLines(bot, MAX_COMMAND_LOG_LINES);
+                JSONObject body = okResult(lines.length()
+                        + " log lines for " + bot.name + " (secrets masked)");
+                body.put("logs", lines);
+                return body;
+            }
+            default:
+                return failedResult("Unknown command type: " + type);
+        }
+    }
+
+    private static String excludedOrUnsafe(String path) {
+        return "Path is excluded or unsafe (env/secrets, packages and "
+                + "databases are never accessed): " + path;
+    }
+
+    /** Resolve a view/edit path inside the bot folder, or null when it
+     *  escapes the folder or names an excluded env/secret/package/db file. */
+    private static File resolveCommandFile(BotStore.Bot bot, String path) {
+        if (path == null || path.trim().isEmpty()) return null;
+        String rel = path.trim();
+        if (isExcludedPath(rel)) return null;
+        File f = BotStore.safeResolve(bot, rel);
+        if (f == null || !insideRoot(bot.dir, f)) return null;
+        return f;
+    }
+
+    private static void copyFile(File from, File to) throws Exception {
+        try (InputStream in = new FileInputStream(from);
+             OutputStream out = new FileOutputStream(to)) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        }
+    }
+
+    private static boolean looksBinary(byte[] data) {
+        int n = Math.min(data.length, 8192);
+        for (int i = 0; i < n; i++) if (data[i] == 0) return true;
+        return false;
+    }
+
+    /**
+     * Directory tree for request_directory: flat [{path,type,size,
+     * modifiedAt}] entries relative to the bot folder, folders first,
+     * capped at MAX_TREE_ENTRIES. Env/secrets, installed packages,
+     * databases and binaries are excluded (same rules as review upload).
+     */
+    private static void collectTree(File botRoot, File dir, int depth,
+                                    JSONArray out, int[] count)
+            throws Exception {
+        if (depth > 8 || count[0] >= MAX_TREE_ENTRIES) return;
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        Arrays.sort(kids, (a, b) -> {
+            if (a.isDirectory() != b.isDirectory()) {
+                return a.isDirectory() ? -1 : 1;
+            }
+            return a.getName().compareToIgnoreCase(b.getName());
+        });
+        for (File f : kids) {
+            if (count[0] >= MAX_TREE_ENTRIES) return;
+            String name = f.getName();
+            if (f.isDirectory()) {
+                if (isExcludedDir(name) || !insideRoot(botRoot, f)) continue;
+                JSONObject j = new JSONObject();
+                j.put("path", relPath(botRoot, f));
+                j.put("type", "dir");
+                j.put("size", 0);
+                j.put("modifiedAt", f.lastModified());
+                out.put(j);
+                count[0]++;
+                collectTree(botRoot, f, depth + 1, out, count);
+            } else if (f.isFile() && !isExcludedFile(name)
+                    && insideRoot(botRoot, f)) {
+                JSONObject j = new JSONObject();
+                j.put("path", relPath(botRoot, f));
+                j.put("type", "file");
+                j.put("size", f.length());
+                j.put("modifiedAt", f.lastModified());
+                out.put(j);
+                count[0]++;
+            }
+        }
+    }
+
+    /**
+     * Masked log tail for one bot, oldest first, formatted
+     * "HH:mm:ss LEVEL message". Prefers the in-memory LogStore; after
+     * an app restart it falls back to the bot's logs.txt tail.
+     */
+    private static JSONArray tailLogLines(BotStore.Bot bot, int max)
+            throws Exception {
+        JSONArray lines = new JSONArray();
+        List<LogStore.Entry> entries = LogStore.snapshot(bot.id);
+        if (!entries.isEmpty()) {
+            int from = Math.max(0, entries.size() - max);
+            for (int i = from; i < entries.size(); i++) {
+                LogStore.Entry e = entries.get(i);
+                lines.put(LogStore.mask(e.timeText() + " " + e.level + " "
+                        + e.displayMessage()));
+            }
+            return lines;
+        }
+        File logFile = new File(bot.dir, "logs.txt");
+        if (!logFile.isFile() || logFile.length() == 0) return lines;
+        long tailBytes = Math.min(logFile.length(), 64 * 1024);
+        byte[] data = new byte[(int) tailBytes];
+        try (RandomAccessFile raf = new RandomAccessFile(logFile, "r")) {
+            raf.seek(logFile.length() - tailBytes);
+            raf.readFully(data);
+        }
+        String[] parts = new String(data, StandardCharsets.UTF_8).split("\n");
+        int from = Math.max(0, parts.length - max);
+        for (int i = from; i < parts.length; i++) {
+            String line = parts[i].trim();
+            if (!line.isEmpty()) lines.put(LogStore.mask(line));
+        }
+        return lines;
+    }
+
+    /**
+     * Heartbeat live logs: upload each running bot's masked log tail
+     * (max 100 lines) to POST /v1/logs. The relay overlap-merges
+     * snapshots into a 500-line tail per bot, so resending the same
+     * tail every 60s does not duplicate lines.
+     */
+    private static void uploadLiveLogs(Context c) {
+        String id = Identity.leafHostId(c);
+        for (BotStore.Bot bot : BotStore.list(c)) {
+            if (!BotEngine.isRunning(bot.id)) continue;
+            try {
+                JSONArray lines = tailLogLines(bot, MAX_HEARTBEAT_LOG_LINES);
+                if (lines.length() == 0) continue;
+                JSONObject body = new JSONObject();
+                body.put("leafhostId", id);
+                body.put("botId", bot.id);
+                body.put("lines", lines);
+                postJson("/v1/logs", body);
+            } catch (Exception ignored) {
+                // Best-effort per bot; retried next heartbeat.
+            }
         }
     }
 

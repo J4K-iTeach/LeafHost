@@ -351,13 +351,21 @@ public final class Ui {
                     break;
                 }
                 case LOGS: {
-                    float[] ys = {-0.24f, 0f, 0.24f};
-                    for (float dy : ys) {
-                        p.setStyle(Paint.Style.FILL);
-                        canvas.drawCircle(cx - s * 0.32f, cy + s * dy, s * 0.05f, p);
-                        p.setStyle(Paint.Style.STROKE);
-                        canvas.drawLine(cx - s * 0.16f, cy + s * dy, cx + s * 0.34f, cy + s * dy, p);
-                    }
+                    // Terminal window: rounded frame, prompt chevron,
+                    // input line and a status dot (live logs), instead
+                    // of a plain bulleted list.
+                    canvas.drawRoundRect(new RectF(cx - s * 0.38f, cy - s * 0.30f,
+                            cx + s * 0.38f, cy + s * 0.30f), s * 0.10f, s * 0.10f, p);
+                    android.graphics.Path prompt = new android.graphics.Path();
+                    prompt.moveTo(cx - s * 0.24f, cy - s * 0.14f);
+                    prompt.lineTo(cx - s * 0.10f, cy - s * 0.02f);
+                    prompt.lineTo(cx - s * 0.24f, cy + s * 0.10f);
+                    canvas.drawPath(prompt, p);
+                    canvas.drawLine(cx + s * 0.02f, cy + s * 0.12f,
+                            cx + s * 0.24f, cy + s * 0.12f, p);
+                    p.setStyle(Paint.Style.FILL);
+                    canvas.drawCircle(cx + s * 0.24f, cy - s * 0.14f, s * 0.055f, p);
+                    p.setStyle(Paint.Style.STROKE);
                     break;
                 }
                 case DATABASE: {
@@ -371,16 +379,28 @@ public final class Ui {
                     canvas.drawLine(cx + s * 0.32f, cy - s * 0.24f, cx + s * 0.32f, cy + s * 0.24f, p);
                     break;
                 }
-                default: { // SETTINGS gear
-                    canvas.drawCircle(cx, cy, s * 0.17f, p);
+                default: { // SETTINGS: proper gear (toothed outline + hub),
+                    // not a sun: teeth are part of one closed outline.
+                    android.graphics.Path gear = new android.graphics.Path();
+                    float rootR = s * 0.29f;  // radius at tooth roots
+                    float tipR = s * 0.40f;   // radius at tooth tips
                     for (int i = 0; i < 8; i++) {
                         double a = Math.PI * i / 4.0;
-                        float x1 = cx + (float) Math.cos(a) * s * 0.27f;
-                        float y1 = cy + (float) Math.sin(a) * s * 0.27f;
-                        float x2 = cx + (float) Math.cos(a) * s * 0.40f;
-                        float y2 = cy + (float) Math.sin(a) * s * 0.40f;
-                        canvas.drawLine(x1, y1, x2, y2, p);
+                        // Per tooth: root -> tip -> tip -> root -> root
+                        // midpoint, so the outline reads as one gear.
+                        double[] angles = {a - 0.30, a - 0.16, a + 0.16,
+                                a + 0.30, a + Math.PI / 8.0};
+                        float[] radii = {rootR, tipR, tipR, rootR, rootR};
+                        for (int k = 0; k < angles.length; k++) {
+                            float x = cx + (float) Math.cos(angles[k]) * radii[k];
+                            float y = cy + (float) Math.sin(angles[k]) * radii[k];
+                            if (i == 0 && k == 0) gear.moveTo(x, y);
+                            else gear.lineTo(x, y);
+                        }
                     }
+                    gear.close();
+                    canvas.drawPath(gear, p);
+                    canvas.drawCircle(cx, cy, s * 0.13f, p);
                     break;
                 }
             }

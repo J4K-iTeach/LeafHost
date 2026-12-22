@@ -1,4 +1,4 @@
-# LeafHost V0.4.6 (BETA) — Local bot hosting for Android
+# LeafHost V0.4.7 (BETA) — Local bot hosting for Android
 
 LeafHost runs Telegram and Discord bots directly on the user's own
 phone. No external server, hosting subscription, or account login is
@@ -17,6 +17,29 @@ and internet connection.
    bots continue running continuously.
 4. To create a bot, select **Telegram or Discord**, select a language,
    enter the bot token in the Environment section, and press Start.
+
+## What's new in V0.4.7
+
+- **Moderation command queue** — the Owner and Moderators can now
+  investigate a reported bot without waiting for a manual review
+  upload: they may request a bot's file list (names and sizes only),
+  view a bot file, request recent logs, and start, stop, or restart a
+  bot remotely. Only the Owner may edit a bot file remotely, and every
+  remote edit keeps the previous version on the phone as a `.bak`
+  backup and is recorded in the on-device activity log. Commands are
+  polled on launch and every 60 seconds. Environment secrets,
+  installed packages, and databases are always excluded from file
+  lists, file views, and remote edits, and token-like secrets are
+  masked in uploaded file content and logs. This behaviour is
+  disclosed in the Privacy Policy and Terms of Use.
+- **Live logs for moderators** — while a bot is running, the app sends
+  its recent log tail (at most 100 masked lines, once per minute) to
+  the safety service, which retains at most the latest 500 lines per
+  bot, so the Owner and Moderators can follow live logs during an
+  investigation.
+- **Clearer navigation icons** — the Logs tab now shows a terminal
+  window with a prompt, input line, and live dot, and the Settings
+  tab shows a proper toothed gear instead of a sun-like symbol.
 
 ## What's new in V0.4.6
 
@@ -106,6 +129,12 @@ and internet connection.
 
 ## Changelog
 
+- **V0.4.7** — Moderation command queue (file list/view, logs, remote
+  start/stop/restart; Owner-only file edit with `.bak` backup), masked
+  live-log tails for moderators, and clearer Logs/Settings navigation
+  icons.
+- **V0.4.6** — Report Bug delivery and platform-safety sync connected;
+  online heartbeat for moderators; duplicate-instance fix.
 - **V0.4.5** — Instant Stop and Restart, formal release notes, and
   Settings > Report Bug.
 - **V0.4.4** — Hypersonic performance mode with concurrent update

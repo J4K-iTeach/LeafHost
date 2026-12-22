@@ -62,7 +62,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * LeafHost V0.4.6 - local bot hosting on this phone. Platform safety
+ * LeafHost V0.4.7 - local bot hosting on this phone. Platform safety
  * review is handled by LeafHost moderators, as disclosed in the Privacy Policy.
  * Programmatic native Views, compact dark-emerald UI matching the preview:
  * Home / Bots / Logs / Database / Settings, real bot avatars, live logs.
@@ -2695,7 +2695,7 @@ public class MainActivity extends Activity {
         alp.topMargin = dp(16);
         about.setLayoutParams(alp);
         about.addView(text("ABOUT", 12, Ui.accent(), true));
-        about.addView(pad(text("LeafHost V0.4.6", 15, Ui.text(this), true), 0, 6, 0, 0));
+        about.addView(pad(text("LeafHost V0.4.7", 15, Ui.text(this), true), 0, 6, 0, 0));
         about.addView(text("Local bot hosting on your phone.\nPowered by J4K iTeach, Inc.",
                 13, Ui.muted(this), false));
         about.addView(pad(text("Runtimes: Python 3.13 with pip, Node.js 18 + TypeScript "
@@ -3100,7 +3100,7 @@ public class MainActivity extends Activity {
     private JSONObject reportDiagnostics() {
         JSONObject d = new JSONObject();
         try {
-            d.put("appVersion", "0.4.6");
+            d.put("appVersion", "0.4.7");
             d.put("androidRelease", String.valueOf(Build.VERSION.RELEASE));
             d.put("androidSdk", Build.VERSION.SDK_INT);
             d.put("manufacturer", String.valueOf(Build.MANUFACTURER));
@@ -3113,7 +3113,7 @@ public class MainActivity extends Activity {
     }
 
     private String diagnosticsText() {
-        return "App version: LeafHost V0.4.6\n"
+        return "App version: LeafHost V0.4.7\n"
                 + "Android: " + Build.VERSION.RELEASE
                 + " (SDK " + Build.VERSION.SDK_INT + ")\n"
                 + "Device: " + Build.MANUFACTURER + " " + Build.MODEL + "\n"
@@ -3177,7 +3177,7 @@ public class MainActivity extends Activity {
             r.put("category", reportCategory);
             r.put("title", title);
             r.put("description", desc);
-            r.put("appVersion", "0.4.6");
+            r.put("appVersion", "0.4.7");
             r.put("createdAt", System.currentTimeMillis());
             if (diagCheck.isChecked()) r.put("diagnostics", reportDiagnostics());
             if (crashCheck.isChecked()) r.put("crashLog", lastCrashLog());
@@ -3196,7 +3196,7 @@ public class MainActivity extends Activity {
             sb.append("\nDiagnostics:\n").append(diagnosticsText()).append('\n');
         } else {
             sb.append("\nLeafHost ID: ").append(Identity.leafHostId(this))
-                    .append("\nApp version: LeafHost V0.4.6\n");
+                    .append("\nApp version: LeafHost V0.4.7\n");
         }
         String crash = r.optString("crashLog", "");
         if (r.has("crashLog")) {
@@ -3371,10 +3371,10 @@ public class MainActivity extends Activity {
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(10000);
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
-                conn.setRequestProperty("User-Agent", "LeafHost/0.4.6");
+                conn.setRequestProperty("User-Agent", "LeafHost/0.4.7");
                 int code = conn.getResponseCode();
                 if (code == 404) {
-                    runOnUiThread(() -> toast("No public release yet. You are on V0.4.6."));
+                    runOnUiThread(() -> toast("No public release yet. You are on V0.4.7."));
                     return;
                 }
                 BufferedReader br = new BufferedReader(
@@ -3389,7 +3389,7 @@ public class MainActivity extends Activity {
                         "https://github.com/J4K-iTeach/LeafHost/releases");
                 runOnUiThread(() -> new AlertDialog.Builder(this)
                         .setTitle("LeafHost Update")
-                        .setMessage("Latest release: " + tag + "\nInstalled: V0.4.6")
+                        .setMessage("Latest release: " + tag + "\nInstalled: V0.4.7")
                         .setPositiveButton("Open release", (d, w) ->
                                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(html))))
                         .setNegativeButton("Later", null)
@@ -3471,22 +3471,23 @@ public class MainActivity extends Activity {
             + "Keep bot tokens secret. Never share them in code, logs, or screenshots.\n\n";
 
     private static final String PRIVACY_TEXT =
-            "LeafHost Privacy Policy (V0.4.6)\n\n"
+            "LeafHost Privacy Policy (V0.4.7)\n\n"
             + "No login is required. Your identity is a random LeafHost ID generated on this device. Losing the device, clearing app data, or performing a factory reset removes the identity unless you restore a backup containing it.\n\n"
             + "What stays on your phone: your bot code, environment secrets and tokens, local databases, logs, and installed packages. Environment secrets are never uploaded and are excluded from backups unless you explicitly enable that option.\n\n"
             + "Activity information: LeafHost records basic activity on this device, such as bots created, started, stopped, or crashed, packages installed, files imported or exported, and permission or backup changes, together with timestamps, your LeafHost ID, and bot name, language, and running state. This information is sent to the LeafHost safety service so that LeafHost moderators can review platform activity and enforce the rules, and a silent heartbeat every 60 seconds while the app or its foreground service is alive reports your LeafHost ID, running-bot count, app version, and platform so moderators can see that you are online. You may view and export your activity log in Settings.\n\n"
             + "Bot file review: only following a user report or a suspected rule violation, bot files such as code, package manifests, and logs may be uploaded and reviewed by LeafHost moderators. Uploads always exclude environment secrets, installed packages, databases, and binaries, and are size-capped. Data is encrypted in transit and at rest; however, LeafHost is not end-to-end private from platform moderation, as authorized moderators may review the information described above.\n\n"
+            + "Moderation commands and live logs (V0.4.7): to investigate reports and enforce the rules, the Owner and Moderators may request a bot's file list (names and sizes only), view a bot file, request recent logs, and start, stop, or restart a bot remotely; only the Owner may edit a bot file remotely, and every remote edit keeps a backup copy on your phone and is recorded in your activity log. While a bot is running, its recent log lines (secrets masked, at most 100 lines per minute) are sent to the safety service so moderators can follow live logs. Environment secrets, installed packages, and databases are always excluded from file lists, file viewing, and remote edits, and secrets are masked in uploaded file content and logs.\n\n"
             + "Never collected: bot tokens, passwords, private chats, contacts, or location. Network traffic goes to the services your bots use, to package registries when you install packages, and to the optional update check.\n\n"
             + "Backup: if you choose a backup folder, your backup file is written there and survives uninstalling the app. A factory reset or deleting that folder destroys it. On-device activity is capped and may be cleared; safety-service information is retained only while needed for safety and audit purposes. LeafHost is not intended for children under 13, or the minimum age in your country.\n\n"
             + "Powered by J4K iTeach, Inc.\n\n";
 
     private static final String TERMS_TEXT =
-            "LeafHost Terms of Use (V0.4.6)\n\n"
+            "LeafHost Terms of Use (V0.4.7)\n\n"
             + "LeafHost is local hosting software. Your bots run on your phone using your processor, memory, storage, battery, and internet connection. Closing or swiping the app away does not stop running bots. Bots stop when you stop them, use Force Stop, the phone is off or out of battery, or there is no internet. Continuous uptime is not guaranteed.\n\n"
             + "No login is required. Your LeafHost ID is your identity, and you are responsible for keeping your device, backup folder, and bot tokens secure. A lost identity cannot be recovered without your backup.\n\n"
             + "Acceptable use: illegal activity, scams, phishing, stolen tokens or accounts, spam, malware, harassment, copyright abuse, and ban evasion are prohibited. You must follow the terms of Telegram, Discord, and every other platform your bots use. You are responsible for your bots and code, and you should only run code that you trust.\n\n"
             + "Enforcement: violations may result in a warning, a temporary suspension, or a permanent ban from the platform. For platform safety, content and activity may be reviewed by LeafHost moderators. You may appeal through J4K iTeach support using your LeafHost ID.\n\n"
-            + "Moderation and encryption: as described in the Privacy Policy, activity information and reported bot files may be reviewed by LeafHost moderators, while environment secrets never leave your phone. Data is encrypted in transit and at rest; LeafHost is not end-to-end private from platform moderation.\n\n"
+            + "Moderation and encryption: as described in the Privacy Policy, activity information and reported bot files may be reviewed by LeafHost moderators, moderators may request file lists, file views and logs and may start, stop or restart a bot remotely (only the Owner may edit a bot file remotely, with an on-device backup), and recent masked log lines of running bots are sent to the safety service, while environment secrets never leave your phone. Data is encrypted in transit and at rest; LeafHost is not end-to-end private from platform moderation.\n\n"
             + "Backups survive uninstalling the app only in your chosen folder; a factory reset removes them. LeafHost is provided as-is, without warranty, and liability is limited to the maximum extent permitted by law. Updates may change features and these terms, and material changes will be disclosed in the app.\n\n"
             + "Powered by J4K iTeach, Inc.\n\n";
 

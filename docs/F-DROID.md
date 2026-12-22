@@ -133,7 +133,7 @@ A05 phone test.
 ### 8. Maturity and maintenance
 
 F-Droid favours apps that are usable and actively maintained. LeafHost is
-V0.4.6 BETA with the maintainer's own phone test still pending; the
+V0.4.7 BETA with the maintainer's own phone test still pending; the
 moderation relay is deployed and connected since V0.4.6. Shipping a few stable, tagged,
 phone-verified releases first materially improves acceptance odds — and
 the RFP/MR discussion will go better with a track record.
