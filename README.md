@@ -41,9 +41,6 @@ phone in your hand.
 
 ## Screenshots
 
-Real screenshots from the maintainer's Samsung A05 (720×1600, dark theme).
-Note: the status bar honestly shows 2% battery — these are unedited
-real-device captures, not mockups.
 
 | Home | My Bots | Live Logs | Database | Settings |
 |---|---|---|---|---|
