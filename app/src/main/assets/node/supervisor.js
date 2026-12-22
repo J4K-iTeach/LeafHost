@@ -8,13 +8,14 @@
  *   <files>/node-state.json    supervisor -> main : {pid,running,errors}
  *   <files>/node-logs.log      supervisor -> main : botId\tlevel\tmessage
  * Stop is cooperative: main removes the bot from desired + writes
- * bots/<id>/.stop ; templates poll leafhost.shouldStop(). Restart is
- * requested with a bots/<id>/.restart marker while the bot stays in
- * desired. On stop/restart the supervisor calls the bot module's
+ * bots/<id>/.stop ; templates poll leafhost.shouldStop(). Restart stops
+ * the old instance totally first (BotEngine then re-adds it to desired
+ * once the supervisor confirms the stop; a legacy .restart marker is
+ * handled the same way). On stop the supervisor calls the bot module's
  * exported stop() when it provides one (the Telegraf template stops
- * polling, the discord.js template destroys the client), clears the
- * bot's require cache, and marks it stopped, all within one 100ms
- * poll. Honest limit: bots share this in-process Node runtime, so
+ * polling, the discord.js template destroys the client) and keeps the
+ * bot in a `stopping` set until that hook settles (bounded 5s), so a
+ * new instance can never start while the old one still polls. Honest limit: bots share this in-process Node runtime, so
  * arbitrary user code that ignores shouldStop() and exports no stop()
  * cannot be force-killed from here; its timers/promises may keep
  * running until they finish. Force stop kills the whole :node
@@ -32,6 +33,9 @@ const LOGFILE = path.join(FILES, 'node-logs.log');
 const als = new AsyncLocalStorage();
 const running = new Map(); // botId -> {startedAt, restarts, env, dir,
                            //           gen, file, stopHook}
+const stopping = new Set(); // botIds whose stop hook has not settled yet;
+                            // startBot refuses while an id is in here, so
+                            // a restart can never overlap two pollers
 let nextGen = 0;
 const errors = {};
 
@@ -92,7 +96,8 @@ function writeState() {
   const r = {};
   for (const [id, st] of running) r[id] = st.startedAt;
   try {
-    fs.writeFileSync(STATE + '.tmp', JSON.stringify({ pid: process.pid, running: r, errors }));
+    fs.writeFileSync(STATE + '.tmp', JSON.stringify({
+      pid: process.pid, running: r, stopping: Array.from(stopping), errors }));
     fs.renameSync(STATE + '.tmp', STATE);
   } catch (e) {}
 }
@@ -233,29 +238,50 @@ function stopBot(botId) {
   const st = running.get(botId);
   if (!st) return false;
   // Mark stopped first: shouldStop() turns true for the old instance
-  // at once, and a late crash report from it is generation-stale.
+  // at once, and a late crash report from it is generation-stale. The id
+  // stays in `stopping` until the stop hook settles (bounded 5s), and
+  // startBot refuses meanwhile: total polling cancel before any restart.
   running.delete(botId);
+  stopping.add(botId);
   writeState();
+  let settled = false;
+  const done = () => {
+    if (settled) return;
+    settled = true;
+    stopping.delete(botId);
+    clearBotCache(st.dir);
+    writeState();
+  };
+  const timer = setTimeout(done, 5000);
+  if (timer.unref) timer.unref();
   if (typeof st.stopHook === 'function') {
     try {
       // Run inside the bot's async context so leafhost.env/botDir and
       // console routing resolve to this bot inside the hook.
       const p = als.run({ botId, env: st.env, dir: st.dir, gen: st.gen },
         () => st.stopHook());
-      if (p && typeof p.catch === 'function') {
-        p.catch(e => log(botId, 'WARN',
-          'Bot stop function reported an error: ' + (e && e.message)));
+      if (p && typeof p.then === 'function') {
+        p.then(() => { clearTimeout(timer); done(); },
+               e => {
+                 log(botId, 'WARN',
+                   'Bot stop function reported an error: ' + (e && e.message));
+                 clearTimeout(timer); done();
+               });
+      } else {
+        clearTimeout(timer); done();
       }
     } catch (e) {
       log(botId, 'WARN', 'Bot stop function reported an error: ' +
         (e && e.message));
+      clearTimeout(timer); done();
     }
+  } else {
+    clearTimeout(timer); done();
   }
-  clearBotCache(st.dir);
   return true;
 }
 function startBot(botId) {
-  if (running.has(botId)) return;
+  if (running.has(botId) || stopping.has(botId)) return;
   const dir = path.join(BOTS, botId);
   const entry = entryFile(dir);
   if (!entry) { log(botId, 'ERROR', 'No entry file found (index.js, src/index.js, package.json main). Choose an entry in bot Overview.'); errors[botId] = 'no entry file'; writeState(); return; }
@@ -320,7 +346,7 @@ function botCrashed(botId, e, gen) {
       if (!desiredSet.has(botId)) return;
       // Already running again (manual start/restart beat the backoff):
       // do not restart it a second time.
-      if (running.has(botId)) return;
+      if (running.has(botId) || stopping.has(botId)) return;
       startBot(botId);
       const cur = running.get(botId);
       if (cur) cur.restarts = restarts + 1;
@@ -342,19 +368,20 @@ function poll() {
   const desired = readJson(DESIRED, { bots: [] });
   if (desired.perf) perfMode = desired.perf;
   desiredSet = new Set(desired.bots || []);
-  // Restart markers first: the bot stays in desired, so stop the old
-  // instance (stop hook + cache clear) and start a fresh one in the
-  // same poll. The marker is consumed either way.
+  // Restart markers first: stop the old instance totally; the fresh
+  // instance starts on a later poll only after the stop hook settles
+  // (stopping set), never overlapping two pollers. Marker consumed either way.
   for (const id of desiredSet) {
     const marker = path.join(BOTS, id, '.restart');
     if (fs.existsSync(marker)) {
       try { fs.unlinkSync(marker); } catch (e) {}
       log(id, 'INFO', 'Restarting bot');
       stopBot(id);
-      startBot(id);
     }
   }
-  for (const id of desiredSet) if (!running.has(id)) startBot(id);
+  for (const id of desiredSet) {
+    if (!running.has(id) && !stopping.has(id)) startBot(id);
+  }
   for (const id of Array.from(running.keys())) {
     if (!desiredSet.has(id)) {
       // Stale restart marker for a stopped bot: consume it so a

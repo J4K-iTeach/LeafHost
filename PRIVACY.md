@@ -24,14 +24,16 @@ permission, backup and ban changes, with timestamps, your LeafHost ID,
 and bot name/language/running state. You can view and export this log in
 Settings > My Activity Log and clear the local copy.
 
-When the private LeafHost relay is connected, this app registers your
-LeafHost ID with the relay and sends this same metadata plus your bot list
-(name, language, running state) to the relay (TLS in transit, encrypted at
-rest) so the **Owner and Moderators can review platform activity** and
-enforce the rules. They do this in a **separate private LeafHost Admin
-app**; this public user app contains no moderation panel. Sync runs on app
-start and after activity events. While no relay is configured, nothing is
-sent and the app runs fully local.
+The private LeafHost relay is connected by default (V0.4.6). On launch
+this app registers your LeafHost ID with the relay and sends this same
+metadata plus your bot list (name, language, running state) to the relay
+(TLS in transit, encrypted at rest) so the **Owner and Moderators can
+review platform activity** and enforce the rules. They do this in a
+**separate private LeafHost Admin app**; this public user app contains
+no moderation panel. Sync runs on app start and after activity events,
+and a silent heartbeat every 60 seconds while the app or its foreground
+service is alive reports your LeafHost ID, running-bot count, app
+version and platform so moderators can see that you are online.
 
 ## Bot file review
 

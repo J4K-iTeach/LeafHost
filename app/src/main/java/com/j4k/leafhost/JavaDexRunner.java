@@ -25,24 +25,30 @@ public final class JavaDexRunner {
     private static final Map<String, Thread> THREADS = new ConcurrentHashMap<>();
     private static boolean stdoutInstalled;
 
-    public static synchronized void start(Context c, BotStore.Bot bot) {
+    /** Single-instance: a live thread for this bot is never replaced. */
+    public static boolean isAlive(String botId) {
+        Thread t = THREADS.get(botId);
+        return t != null && t.isAlive();
+    }
+
+    public static synchronized boolean start(Context c, BotStore.Bot bot) {
         BotEngine.init(c);
         BotEngine.State st = BotEngine.state(bot.id);
-        if (st.running) return;
+        if (isAlive(bot.id)) return false;
         File jar = bot.mainFile();
         boolean hasDex = false;
         try (ZipFile z = new ZipFile(jar)) {
             hasDex = z.getEntry("classes.dex") != null;
         } catch (Exception e) {
             LogStore.add(bot.id, "ERROR", "Cannot read bot.jar: " + e.getMessage());
-            return;
+            return false;
         }
         if (!hasDex) {
             LogStore.add(bot.id, "ERROR",
                     "This .jar has no classes.dex. Plain JVM jars cannot run on Android; "
                     + "convert with d8 (Android SDK) first, then import again.");
             st.lastError = "jar has no classes.dex";
-            return;
+            return false;
         }
         installStdoutRouting();
         Thread t = new Thread(() -> {
@@ -77,8 +83,16 @@ public final class JavaDexRunner {
                     BotEngine.state(bot.id).lastError = String.valueOf(cause);
                 }
             } finally {
-                BotEngine.state(bot.id).running = false;
-                THREADS.remove(bot.id);
+                // Stale suppression: only the current thread clears state.
+                if (THREADS.remove(bot.id, Thread.currentThread())) {
+                    BotEngine.State cur = BotEngine.state(bot.id);
+                    synchronized (cur) {
+                        if (!cur.starting && !cur.restarting) {
+                            cur.running = false;
+                            cur.stopping = false;
+                        }
+                    }
+                }
             }
         }, "leafhost-java-" + bot.id);
         THREADS.put(bot.id, t);
@@ -86,14 +100,18 @@ public final class JavaDexRunner {
         st.startedAt = System.currentTimeMillis();
         st.lastError = "";
         t.start();
+        return true;
     }
 
     public static void stop(BotStore.Bot bot) {
         Thread t = THREADS.get(bot.id);
-        if (t != null) t.interrupt();
-        BotEngine.state(bot.id).running = false;
-        LogStore.add(bot.id, "WARN", "Stop requested (Java interrupt; "
-                + "code ignoring interrupts keeps its thread)");
+        if (t != null && t.isAlive()) {
+            t.interrupt();
+            LogStore.add(bot.id, "WARN", "Stop requested (Java interrupt; "
+                    + "code ignoring interrupts keeps its thread, and no "
+                    + "new instance starts until it exits)");
+        }
+        // BotEngine owns running/starting/stopping state (instant UI).
     }
 
     private static synchronized void installStdoutRouting() {

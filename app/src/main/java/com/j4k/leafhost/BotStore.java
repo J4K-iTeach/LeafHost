@@ -971,7 +971,7 @@ public final class BotStore {
             + "# Set BOT_TOKEN in the Env tab (token from @BotFather).\n"
             + "import asyncio\n"
             + "from telegram import Update\n"
-            + "from telegram.error import NetworkError\n"
+            + "from telegram.error import Conflict, NetworkError\n"
             + "from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes\n"
             + "from telegram.request import HTTPXRequest\n"
             + "\n"
@@ -1022,7 +1022,10 @@ public final class BotStore {
             + "                print('WARN reply failed after retry: ' + type(e).__name__\n"
             + "                      + ' - check the phone internet connection')\n"
             + "\n"
+            + "_conflict_count = 0\n"
             + "async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):\n"
+            + "    global _conflict_count\n"
+            + "    _conflict_count = 0  # polling works again\n"
             + "    if cooled_down(update.effective_user.id):\n"
             + "        return  # spam guard: one answer per user per 0.5s\n"
             + "    await _reply(update, 'Welcome. This bot runs locally on a phone with LeafHost.')\n"
@@ -1035,8 +1038,17 @@ public final class BotStore {
             + "\n"
             + "async def _on_error(update, context):\n"
             + "    # One concise line instead of a full traceback flood per timeout.\n"
+            + "    global _conflict_count\n"
             + "    e = context.error\n"
-            + "    if isinstance(e, NetworkError):\n"
+            + "    if isinstance(e, Conflict):\n"
+            + "        # Another instance is polling this token (same bot running\n"
+            + "        # elsewhere, or a duplicate start). Count it, log once in\n"
+            + "        # a while, and back off instead of spamming Conflict lines.\n"
+            + "        _conflict_count += 1\n"
+            + "        if _conflict_count == 1 or _conflict_count % 10 == 0:\n"
+            + "            print('WARN Telegram Conflict: another instance is polling this token; backing off (x' + str(_conflict_count) + ')')\n"
+            + "        await asyncio.sleep(min(30, 2 ** min(_conflict_count, 5)))\n"
+            + "    elif isinstance(e, NetworkError):\n"
             + "        print('WARN Telegram network error: ' + type(e).__name__\n"
             + "              + ' - weak/no internet? Polling keeps retrying.')\n"
             + "    else:\n"
@@ -1055,7 +1067,9 @@ public final class BotStore {
             + "# crash; the watcher below stops polling via LEAFHOST_STOP.\n"
             + "async def _watch_stop(application):\n"
             + "    while not should_stop():\n"
-            + "        await asyncio.sleep(0.2)\n"
+            + "        await asyncio.sleep(0.1)\n"
+            + "    # Total polling cancel: stop_running() ends get_updates\n"
+            + "    # polling so Stop/Restart never leave a second poller.\n"
             + "    application.stop_running()\n"
             + "async def _post_init(application):\n"
             + "    application.create_task(_watch_stop(application))\n"
@@ -1092,10 +1106,10 @@ public final class BotStore {
             + "import asyncio\n"
             + "_stop_watcher_started = False\n"
             + "async def _watch_stop():\n"
-            + "    # Poll every 0.2s, including before the client is ready, so\n"
+            + "    # Poll every 0.1s, including before the client is ready, so\n"
             + "    # Stop/Restart take effect immediately.\n"
             + "    while not should_stop():\n"
-            + "        await asyncio.sleep(0.2)\n"
+            + "        await asyncio.sleep(0.1)\n"
             + "    await client.close()\n\n"
             + "def _start_stop_watcher():\n"
             + "    global _stop_watcher_started\n"
@@ -1187,6 +1201,18 @@ public final class BotStore {
               if (ctx.from && cooledDown(ctx.from.id)) return; // spam guard
               return next();
             });
+            let _conflicts = 0;
+            bot.catch((err, ctx) => {
+              const msg = String((err && err.message) || err);
+              if (/409|conflict|terminated by other getUpdates/i.test(msg)) {
+                _conflicts++;
+                if (_conflicts === 1 || _conflicts % 10 === 0) {
+                  console.log('WARN Telegram Conflict: another instance is polling this token; backing off (x' + _conflicts + ')');
+                }
+                return new Promise(r => setTimeout(r, Math.min(30000, 1000 * 2 ** Math.min(_conflicts, 5))));
+              }
+              console.error('ERROR ' + msg.slice(0, 200));
+            });
             bot.start(ctx => ctx.reply('Welcome. This bot runs locally on a phone with LeafHost.'));
             bot.on('text', ctx => { console.log('MSG ' + ctx.message.text.slice(0, 80)); return ctx.reply('Hello from LeafHost. You said: ' + ctx.message.text); });
             // allowedUpdates: only message updates (less traffic/CPU).
@@ -1195,7 +1221,7 @@ public final class BotStore {
               .then(() => console.log('OK Telegram bot running (Telegraf polling)'))
               .catch(e => { if (!leafhost.shouldStop()) console.error('ERROR ' + (e && e.message)); });
             // LeafHost calls this on Stop/Restart so polling ends at once.
-            module.exports = { stop: () => { try { bot.stop('LeafHost stop'); } catch (e) {} } };
+            module.exports = { stop: async () => { try { bot.stop('LeafHost stop'); } catch (e) {} await sleep(500); } }; // let polling fully cancel before any restart
             """;
 
     private static final String DISCORD_NODE = JS_HEADER + """
@@ -1271,13 +1297,25 @@ public final class BotStore {
             const agent: any = new https.Agent({ keepAlive: true, maxSockets: 32 });
             const bot: any = new Telegraf(TOKEN, { telegram: { agent }, handlerTimeout: 30000 });
             bot.use((ctx: any, next: any) => (ctx.from && cooledDown(ctx.from.id)) ? undefined : next());
+            let _conflicts: number = 0;
+            bot.catch((err: any, ctx: any) => {
+              const msg: string = String((err && err.message) || err);
+              if (/409|conflict|terminated by other getUpdates/i.test(msg)) {
+                _conflicts++;
+                if (_conflicts === 1 || _conflicts % 10 === 0) {
+                  console.log('WARN Telegram Conflict: another instance is polling this token; backing off (x' + _conflicts + ')');
+                }
+                return new Promise((r: any) => setTimeout(r, Math.min(30000, 1000 * 2 ** Math.min(_conflicts, 5))));
+              }
+              console.error('ERROR ' + msg.slice(0, 200));
+            });
             bot.start((ctx: any) => ctx.reply('Welcome. This bot runs locally on a phone with LeafHost.'));
             bot.on('text', (ctx: any) => { console.log('MSG ' + String(ctx.message.text).slice(0, 80)); return ctx.reply('Hello from LeafHost TypeScript. You said: ' + ctx.message.text); });
             bot.launch({ allowedUpdates: ['message'] })
               .then(() => console.log('OK Telegram TypeScript bot running'))
               .catch((e: any) => { if (!leafhost.shouldStop()) console.error('ERROR ' + (e && e.message)); });
             // LeafHost calls this on Stop/Restart so polling ends at once.
-            export const stop = (): void => { try { bot.stop('LeafHost stop'); } catch (e) {} };
+            export const stop = async (): Promise<void> => { try { bot.stop('LeafHost stop'); } catch (e) {} await new Promise((r: any) => setTimeout(r, 500)); };
             """;
 
     private static final String DISCORD_TS = """

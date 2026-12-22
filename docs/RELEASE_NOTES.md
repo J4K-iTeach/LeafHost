@@ -1,4 +1,4 @@
-# LeafHost V0.4.5 (BETA) — Local bot hosting for Android
+# LeafHost V0.4.6 (BETA) — Local bot hosting for Android
 
 LeafHost runs Telegram and Discord bots directly on the user's own
 phone. No external server, hosting subscription, or account login is
@@ -18,6 +18,27 @@ and internet connection.
 4. To create a bot, select **Telegram or Discord**, select a language,
    enter the bot token in the Environment section, and press Start.
 
+## What's new in V0.4.6
+
+- **Report Bug delivery connected** — reports submitted in Settings are
+  now delivered to the LeafHost Owner and Moderators, together with the
+  disclosed platform-safety activity sync described in the Privacy
+  Policy. Bot tokens and environment secrets are never uploaded.
+- **Online status for moderators** — on launch the app registers its
+  LeafHost ID and syncs existing activity and queued reports, then
+  sends a silent heartbeat every 60 seconds (running-bot count, app
+  version, platform) while the app or its foreground service is alive,
+  so the Admin panel shows who is online. Failures back off quietly.
+- **Duplicate-instance fix** — a bot can no longer run twice at the
+  same time. Start, resume after an app update, the watchdog and
+  Restart now share one single-instance lock per bot: a second start is
+  a no-op, Restart shows RESTARTING instantly and waits for the previous
+  instance to fully stop polling before the new one starts, and Stop
+  cancels polling totally. This removes the Telegram
+  "Conflict: terminated by other getUpdates request" storm after
+  update/resume and stop/start/restart. The Telegram template also
+  counts Conflict errors, logs them concisely and backs off.
+
 ## What's new in V0.4.5
 
 - **Instant Stop and Restart** — pressing Stop updates the bot status
@@ -34,8 +55,9 @@ and internet connection.
   Submitted reports are received by the Owner and Moderators for
   review.
 
-> Existing bots retain their current main file. To use the updated
-> template stop handling, recreate the bot or copy the new template
+> Existing bots retain their current main file. The single-instance
+> engine/runner fix applies to them automatically; to use the updated
+> template Conflict handling, recreate the bot or copy the new template
 > code into the existing bot.
 
 ## Features
@@ -84,6 +106,8 @@ and internet connection.
 
 ## Changelog
 
+- **V0.4.5** — Instant Stop and Restart, formal release notes, and
+  Settings > Report Bug.
 - **V0.4.4** — Hypersonic performance mode with concurrent update
   handling, anti-spam protection, flood-resistant live logs, and a
   Performance setting with Hypersonic and Balanced modes.

@@ -27,10 +27,12 @@ import java.util.UUID;
 public final class Identity {
     private Identity() {}
 
-    // Relay config: set to the private relay base URL (https) when deployed,
-    // e.g. "https://relay.example.com". Empty = offline: RelayClient is a
-    // no-op and the app runs fully local. No secret belongs in this APK.
-    public static final String RELAY_URL = "";
+    // Relay config: private relay base URL (https), connected by default
+    // since V0.4.6 so the Owner/Moderators see registered users, disclosed
+    // activity metadata, queued reports and online heartbeat status.
+    // Empty/non-https would make RelayClient an offline no-op. No secret
+    // belongs in this APK; this URL is not a credential.
+    public static final String RELAY_URL = "https://leafhost-admin.onrender.com";
 
     public static final String STATE_ACTIVE = "active";
     public static final String STATE_WARNED = "warned";

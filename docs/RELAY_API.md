@@ -4,9 +4,9 @@ Two-APK architecture:
 
 - **Public LeafHost user app** (this repo) — runs bots locally. It contains
   no Owner/Moderator panel, no role unlock and no moderation credential.
-  Its only relay traffic is the user-side sync below, over HTTPS, and only
-  when `Identity.RELAY_URL` is set to the relay base URL. While it is
-  empty, sync is an offline no-op and the app runs fully local.
+  Its only relay traffic is the user-side sync below, over HTTPS, to
+  `Identity.RELAY_URL` (connected by default since V0.4.6). If that URL
+  were empty/non-https, sync would be an offline no-op.
 - **Private LeafHost Admin app** — a separate APK for the Owner/Moderators
   (review queue, users/activity, warn, temporary suspend, permanent
   ban/unban, Moderator management, audit log). It is never published and
@@ -25,13 +25,21 @@ Two-APK architecture:
 
 ## User endpoints (implemented in this app, `RelayClient`)
 
-Sync runs on app start and debounced (5 s) after activity events, on a
-background thread, best-effort: failures are swallowed and retried on the
-next trigger. Steps run in order; each is independent.
+Sync runs on every main-process launch (LeafApp, including boot /
+package-replaced resume — register + existing unsynced activity +
+queued bug reports + bot list + own status) and debounced (5 s) after
+activity events, on a background thread, best-effort: failures are
+swallowed and retried on the next trigger. Steps run in order; each is
+independent. A single deduped heartbeat scheduler additionally POSTs
+every 60 s while the app process and/or the RuntimeService foreground
+service is alive (one scheduler for both, in-flight dedupe, exponential
+backoff to 5 min on failure, no log spam), so the Admin panel can show
+the user online.
 
 | Method | Path | Body / response |
 |---|---|---|
-| POST | `/v1/users/register` | `{leafHostId}` — idempotent |
+| POST | `/v1/users/register` | `{leafHostId}` — idempotent, on every launch |
+| POST | `/v1/users/heartbeat` | `{leafhostId, runningBots, appVersion, platform}` — every 60 s while app/foreground service alive; `runningBots` is the count of running/starting bots, `platform` is `"android"` |
 | POST | `/v1/activity` | `{leafHostId, events:[{id,t,type,bot,detail}]}` — unsynced disclosed metadata, max 200 per batch; events are marked synced on-device only after a 2xx. Dedupe server-side by event `id` |
 | POST | `/v1/bots` | `{leafHostId, bots:[{name,language,running}]}` — bot list metadata only, never code/env |
 | GET | `/v1/me/status?leafHostId=<id>` | `{state, reason, until, pendingReview}` — see below |

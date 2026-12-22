@@ -32,6 +32,12 @@ public final class BotEngine {
 
     public static final class State {
         public volatile boolean running;
+        /** Single-instance claim: a launch is in progress (or waiting for
+         *  the previous instance to exit). Start/resume/watchdog are
+         *  no-ops while running OR starting, so two instances of one bot
+         *  can never poll at the same time. Guarded by synchronized(State)
+         *  for every claim transition. */
+        public volatile boolean starting;
         /** Stop signalled; the old instance may still be exiting.
          *  running is already false, so the UI shows Stopped at once. */
         public volatile boolean stopping;
@@ -53,6 +59,7 @@ public final class BotEngine {
     public static String statusText(String botId) {
         State st = state(botId);
         if (st.restarting) return "Restarting";
+        if (st.starting) return "Starting";
         if (st.running) return "Running";
         return "Stopped";
     }
@@ -63,6 +70,10 @@ public final class BotEngine {
 
     public static boolean isRestarting(String botId) {
         return state(botId).restarting;
+    }
+
+    public static boolean isStarting(String botId) {
+        return state(botId).starting;
     }
 
     private static final Map<String, State> STATES = new ConcurrentHashMap<>();
@@ -101,12 +112,17 @@ public final class BotEngine {
             // restart (or a quick stop/start): never clobber the newer
             // run's state, desired entry, or restart counters.
             if (generation != 0 && generation != st.generation) {
-                if (!st.running && !st.restarting) st.stopping = false;
+                // Old instance is gone: a pending start/restart waiter
+                // may proceed. Never touch the newer run's flags.
+                if (!st.running) st.stopping = false;
                 return;
             }
             boolean wasStop = STOP_REQUESTED.remove(botId);
-            st.running = false;
-            st.stopping = false;
+            synchronized (st) {
+                st.running = false;
+                st.starting = false;
+                st.stopping = false;
+            }
             if (error != null && !error.isEmpty()) st.lastError = error;
             // During a manual restart the desired entry and the
             // restarting flag belong to the restart in progress; the
@@ -137,7 +153,8 @@ public final class BotEngine {
                     State cur = state(botId);
                     // A manual start/stop/restart since the crash wins;
                     // never resurrect a bot the user stopped meanwhile.
-                    if (cur.running || cur.stopping || cur.restarting) return;
+                    if (cur.running || cur.starting || cur.stopping
+                            || cur.restarting) return;
                     if (cur.generation != genAtCrash) return;
                     if (appCtx == null
                             || !desiredRunning(appCtx).contains(botId)) return;
@@ -198,12 +215,17 @@ public final class BotEngine {
             BotStore.Bot bot = BotStore.get(appCtx, id);
             if (bot == null) { removeDesired(id); continue; }
             any = true;
-            if (isRunning(id)) continue;
-            // A manual stop/restart in progress owns this bot right now.
-            if (state(id).stopping || state(id).restarting) continue;
-            if (state(id).nextRestartAt > System.currentTimeMillis()) continue;
-            LogStore.add(id, "INFO", "24/7 resume (" + reason + "): " + bot.name);
-            start(appCtx, bot, true);
+            // Single-instance: a running/starting/stopping/restarting bot
+            // already has its one instance (or its one pending launch).
+            // Resume after MY_PACKAGE_REPLACED / watchdog must never spawn
+            // a second polling instance next to it.
+            State st = state(id);
+            if (st.running || st.starting || st.stopping || st.restarting) continue;
+            if (st.nextRestartAt > System.currentTimeMillis()) continue;
+            if (start(appCtx, bot, true)) {
+                LogStore.add(id, "INFO",
+                        "24/7 resume (" + reason + "): " + bot.name);
+            }
         }
         if (any) { ensureService(); KeepAlive.scheduleWatchdog(appCtx); }
     }
@@ -233,7 +255,9 @@ public final class BotEngine {
         init(c);
         for (BotStore.Bot bot : BotStore.list(appCtx)) {
             int hours = Ui.prefs(appCtx).getInt("sched_restart_" + bot.id, 0);
-            if (hours <= 0 || !isRunning(bot.id)) continue;
+            State st = state(bot.id);
+            if (hours <= 0 || !st.running || st.starting || st.stopping
+                    || st.restarting) continue;
             if (uptimeMs(bot.id) > hours * 3600000L) {
                 LogStore.add(bot.id, "WARN", "Scheduled restart (" + hours + "h)");
                 ActivityLog.record(appCtx, "bot_scheduled_restart", bot.id, hours + "h");
@@ -328,31 +352,44 @@ public final class BotEngine {
             boolean alive = pid > 0 && new File("/proc/" + pid).exists();
             JSONObject running = j.optJSONObject("running");
             JSONObject errors = j.optJSONObject("errors");
+            org.json.JSONArray stoppingArr = j.optJSONArray("stopping");
+            java.util.Set<String> supStopping = new HashSet<>();
+            if (stoppingArr != null) {
+                for (int i = 0; i < stoppingArr.length(); i++) {
+                    supStopping.add(stoppingArr.optString(i));
+                }
+            }
             for (BotStore.Bot b : BotStore.list(appCtx)) {
                 if (!"node".equals(b.language) && !"typescript".equals(b.language)) continue;
                 State st = state(b.id);
                 boolean isRun = alive && running != null && running.has(b.id)
                         && running.optLong(b.id, 0) > 0;
-                if (isRun && st.stopping) {
-                    // Stop was just pressed; the supervisor state file
-                    // lags by up to one poll. Do not resurrect the bot.
-                } else if (isRun) {
-                    if (!st.running) {
+                synchronized (st) {
+                    if (isRun && st.stopping && !st.starting && !st.restarting) {
+                        // Stop was just pressed; the supervisor state file
+                        // lags by up to one poll. Do not resurrect the bot.
+                    } else if (isRun) {
+                        if (!st.running) {
+                            st.startedAt = running.optLong(b.id,
+                                    System.currentTimeMillis());
+                        }
                         st.running = true;
-                        st.startedAt = running.optLong(b.id,
-                                System.currentTimeMillis());
+                        st.starting = false;
+                        st.stopping = false;
+                        st.restarting = false;
+                    } else if (supStopping.contains(b.id)) {
+                        // Supervisor is still cancelling the old instance
+                        // (stop hook not settled): no new start yet.
+                        st.stopping = true;
+                        if (!st.starting && !st.restarting) st.running = false;
+                    } else if (!readDesired().contains(b.id)) {
+                        // Supervisor confirmed the old instance is gone.
+                        st.stopping = false;
+                        if (!st.starting && !st.restarting) st.running = false;
+                    } else if (!alive && !st.starting && !st.restarting) {
+                        st.running = false;
+                        st.lastError = "Node engine stopped";
                     }
-                    st.stopping = false;
-                    st.restarting = false;
-                } else if (!isRun && !st.running && !st.restarting
-                        && !readDesired().contains(b.id)) {
-                    st.stopping = false; // supervisor confirmed the stop
-                } else if (!isRun && st.running && !st.restarting
-                        && !readDesired().contains(b.id)) {
-                    st.running = false;
-                } else if (!isRun && st.running && !st.restarting && !alive) {
-                    st.running = false;
-                    st.lastError = "Node engine stopped";
                 }
                 if (errors != null && errors.has(b.id)) st.lastError = errors.optString(b.id, "");
             }
@@ -378,9 +415,14 @@ public final class BotEngine {
         for (BotStore.Bot b : BotStore.list(appCtx)) {
             if ("node".equals(b.language) || "typescript".equals(b.language)) {
                 State st = state(b.id);
-                st.running = false;
-                st.stopping = false;
-                st.restarting = false;
+                synchronized (st) {
+                    st.running = false;
+                    st.starting = false;
+                    st.stopping = false;
+                    st.restarting = false;
+                    st.generation++;
+                    st.restartSeq++;
+                }
                 // Desired bots start fresh when the engine returns; a
                 // stale restart marker must not restart them again.
                 try { new File(b.dir, ".restart").delete(); }
@@ -406,7 +448,7 @@ public final class BotEngine {
     public static int runningCount() {
         refreshNodeStates();
         int n = 0;
-        for (State st : STATES.values()) if (st.running) n++;
+        for (State st : STATES.values()) if (st.running || st.starting) n++;
         return n;
     }
 
@@ -444,44 +486,154 @@ public final class BotEngine {
         start(c, bot, false);
     }
 
-    public static void start(Context c, BotStore.Bot bot, boolean isRestart) {
+    /**
+     * Single-instance start. The claim (starting=true, new generation) is
+     * taken atomically under the per-bot State lock: if the bot is already
+     * running, starting or restarting this is a no-op and returns false,
+     * so resume (MY_PACKAGE_REPLACED/boot), watchdog, auto-restart and a
+     * manual Start tap can never spawn two polling instances of one bot.
+     * If the previous instance is still exiting (stopping), the claim is
+     * held as STARTING in the UI and the launch waits for that thread to
+     * actually exit instead of replacing it while it still polls.
+     */
+    public static boolean start(Context c, BotStore.Bot bot, boolean isRestart) {
         init(c);
         State st = state(bot.id);
         if (Identity.isBanned(appCtx)) {
-            st.restarting = false;
-            st.stopping = false;
+            synchronized (st) { st.restarting = false; st.starting = false; }
             LogStore.add(bot.id, "ERROR", "This LeafHost ID is "
                     + (Identity.isPermanentBan(appCtx) ? "permanently banned" : "suspended")
                     + ". Bots cannot start. See Settings for appeal info.");
-            return;
+            return false;
         }
-        ActivityLog.record(appCtx, isRestart ? "bot_restarted" : "bot_started",
-                bot.id, bot.name + " (" + bot.languageLabel() + ")");
         if ("php".equals(bot.language) || "go".equals(bot.language)) {
-            st.restarting = false;
-            st.stopping = false;
+            synchronized (st) { st.restarting = false; st.starting = false; }
             LogStore.add(bot.id, "WARN", bot.languageLabel()
                     + " runtime module is coming in a later LeafHost phase. "
                     + "Your code is saved locally; Python, Node.js and TypeScript run today.");
-            return;
+            return false;
         }
-        addDesired(bot.id);
-        if (isNode(bot)) {
-            if (st.running && !st.stopping) return;
+        return claimAndLaunch(bot, isRestart, 0, true);
+    }
+
+    /** Atomically claim the one launch slot, then launch (waiting for a
+     *  still-exiting previous instance first when needed). restartSeq>0
+     *  means this claim belongs to that manual restart. */
+    private static boolean claimAndLaunch(BotStore.Bot bot, boolean isRestart,
+                                          long restartSeq, boolean logActivity) {
+        State st = state(bot.id);
+        final long gen;
+        final boolean waitForOld;
+        synchronized (st) {
+            if (st.running || st.starting) return false; // already the one instance
+            if (st.restarting && restartSeq != st.restartSeq) return false;
+            if (restartSeq == 0) st.restarting = false;
+            st.starting = true;
+            gen = ++st.generation;
+            waitForOld = st.stopping;
             if (!isRestart) st.restarts = 0;
             st.nextRestartAt = 0;
-            BotStore.ensureDb(bot.dir);
-            deleteMarker(bot, ".stop");
-            deleteMarker(bot, ".restart");
-            java.util.Set<String> desired = readDesired();
-            desired.add(bot.id);
-            writeDesired(desired);
-            st.generation++;
-            st.stopping = false;
-            st.restarting = false;
-            st.running = true;
-            st.startedAt = System.currentTimeMillis();
             st.lastError = "";
+        }
+        addDesired(bot.id);
+        if (logActivity) {
+            ActivityLog.record(appCtx, isRestart ? "bot_restarted" : "bot_started",
+                    bot.id, bot.name + " (" + bot.languageLabel() + ")");
+        }
+        STOP_REQUESTED.remove(bot.id);
+        ensureService();
+        persistRunning();
+        if (!waitForOld) {
+            launch(bot, gen, isRestart);
+            return true;
+        }
+        // Previous instance still exiting: UI shows STARTING/RESTARTING
+        // instantly, launch only once its polling thread is really gone.
+        new Thread(() -> {
+            if (waitForOldExit(bot, gen, restartSeq)) {
+                launch(bot, gen, isRestart);
+            }
+        }, "leafhost-start-wait").start();
+        return true;
+    }
+
+    /** True while the previous instance may still be polling/alive. */
+    private static boolean oldInstanceAlive(BotStore.Bot bot) {
+        try {
+            if (isNode(bot)) {
+                refreshNodeStates();
+                return state(bot.id).stopping;
+            }
+            if ("java".equals(bot.language)) return JavaDexRunner.isAlive(bot.id);
+            return Python.getInstance().getModule("runner")
+                    .callAttr("is_running", bot.id).toBoolean();
+        } catch (Throwable t) {
+            return state(bot.id).stopping;
+        }
+    }
+
+    /**
+     * Wait for the previous instance to exit: fast poll for about 5s
+     * (template bots cancel polling in well under a second), then keep
+     * waiting at a slower poll rather than ever starting a duplicate.
+     * Code that ignores the stop signal therefore stays RESTARTING /
+     * STARTING with one clear log line until it exits or the user stops
+     * it; it is never replaced while still polling. Returns false when
+     * this claim was superseded (manual stop / newer restart).
+     */
+    private static boolean waitForOldExit(BotStore.Bot bot, long claimGen,
+                                          long restartSeq) {
+        State st = state(bot.id);
+        long deadline = System.currentTimeMillis() + 5000;
+        boolean logged = false;
+        while (true) {
+            synchronized (st) {
+                if (claimGen != 0 && st.generation != claimGen) return false;
+                if (restartSeq != 0
+                        && (st.restartSeq != restartSeq || !st.restarting)) return false;
+                if (claimGen == 0 && restartSeq == 0) return false;
+            }
+            if (!oldInstanceAlive(bot)) {
+                synchronized (st) { st.stopping = false; }
+                return true;
+            }
+            long now = System.currentTimeMillis();
+            if (now >= deadline && !logged) {
+                logged = true;
+                LogStore.add(bot.id, "WARN", "Previous instance is still "
+                        + "exiting after 5s; the new instance will start "
+                        + "only when it has fully stopped (no duplicate "
+                        + "polling). Press Stop to cancel, or Force Restart "
+                        + "Engine in Settings if the code ignores stop.");
+            }
+            try {
+                Thread.sleep(now < deadline ? 50 : 500);
+            } catch (InterruptedException e) {
+                return false;
+            }
+        }
+    }
+
+    /** Launch the claimed instance. Caller holds the starting claim and
+     *  the previous instance is gone. */
+    private static void launch(BotStore.Bot bot, long gen, boolean isRestart) {
+        State st = state(bot.id);
+        BotStore.ensureDb(bot.dir);
+        if (isNode(bot)) {
+            synchronized (st) {
+                if (st.generation != gen || !st.starting) return;
+                deleteMarker(bot, ".stop");
+                deleteMarker(bot, ".restart");
+                java.util.Set<String> desired = readDesired();
+                desired.add(bot.id);
+                writeDesired(desired);
+                st.stopping = false;
+                st.restarting = false;
+                st.starting = false;
+                st.running = true;
+                st.startedAt = System.currentTimeMillis();
+                st.lastError = "";
+            }
             persistRunning();
             ensureService();
             ensureNodeService();
@@ -489,153 +641,194 @@ public final class BotEngine {
             return;
         }
         if ("java".equals(bot.language)) {
-            if (!isRestart) st.restarts = 0;
-            st.nextRestartAt = 0;
-            st.generation++;
-            st.stopping = false;
-            st.restarting = false;
-            JavaDexRunner.start(c, bot);
+            synchronized (st) {
+                if (st.generation != gen || !st.starting) return;
+            }
+            boolean started = JavaDexRunner.start(appCtx, bot);
+            synchronized (st) {
+                if (st.generation != gen) {
+                    // Stop raced the launch: interrupt the new thread.
+                    JavaDexRunner.stop(bot);
+                    return;
+                }
+                st.starting = false;
+                st.restarting = false;
+                st.stopping = false;
+                if (started || JavaDexRunner.isAlive(bot.id)) {
+                    st.running = true;
+                    st.startedAt = System.currentTimeMillis();
+                    st.lastError = "";
+                } else {
+                    st.running = false;
+                    // Do not let resume/watchdog retry a broken jar in a loop.
+                    st.nextRestartAt = System.currentTimeMillis() + 30000;
+                }
+            }
+            persistRunning();
+            updateService();
             return;
         }
-        if (st.running) return;
         if (!PipInstaller.requirementsUpToDate(bot.dir)) {
             LogStore.add(bot.id, "WARN", "requirements.txt found but not installed yet. "
                     + "Open this bot > Packages > Install requirements, then restart.");
         }
-        STOP_REQUESTED.remove(bot.id);
-        if (!isRestart) st.restarts = 0;
-        st.nextRestartAt = 0;
-        BotStore.ensureDb(bot.dir);
-        ensureService();
-        // Optimistic state: the UI shows Running immediately. A previous
-        // instance that is still exiting is replaced by the runner; its
-        // exit report carries the old generation and is ignored.
-        final long gen = ++st.generation;
-        st.stopping = false;
-        st.restarting = false;
-        st.running = true;
-        st.startedAt = System.currentTimeMillis();
-        st.lastError = "";
-        persistRunning();
         Thread startThread = new Thread(() -> {
             try {
-                // Stop pressed before the runner call: do not start.
-                if (STOP_REQUESTED.contains(bot.id)) {
-                    if (gen == st.generation) {
-                        st.running = false;
-                        st.stopping = false;
-                    }
-                    updateService();
-                    return;
-                }
                 PyObject runner = Python.getInstance().getModule("runner");
                 JSONObject env = new JSONObject(BotStore.envJson(bot));
                 env.put("LEAFHOST_PERF", Perf.mode(appCtx));
-                boolean started = runner.callAttr("start_bot", bot.id,
-                        bot.dir.getAbsolutePath(), env.toString(), CALLBACK,
-                        bot.entry == null ? "main.py" : bot.entry, gen)
-                        .toBoolean();
-                if (!started) {
-                    // A non-stopping instance is already running (race);
-                    // it owns the state, so keep showing Running.
-                    LogStore.add(bot.id, "WARN", "Bot is already running");
-                } else if (STOP_REQUESTED.contains(bot.id)) {
-                    // Stop pressed while starting: signal it at once.
-                    try { runner.callAttr("stop_bot", bot.id); }
-                    catch (Throwable ignored) {}
-                    if (gen == st.generation) {
+                boolean started = false;
+                for (int attempt = 0; attempt < 2 && !started; attempt++) {
+                    synchronized (st) {
+                        if (st.generation != gen || !st.starting
+                                || STOP_REQUESTED.contains(bot.id)) {
+                            if (st.generation == gen) {
+                                st.starting = false;
+                                st.restarting = false;
+                            }
+                            updateService();
+                            return;
+                        }
+                    }
+                    started = runner.callAttr("start_bot", bot.id,
+                            bot.dir.getAbsolutePath(), env.toString(), CALLBACK,
+                            bot.entry == null ? "main.py" : bot.entry, gen)
+                            .toBoolean();
+                    if (!started) {
+                        // Runner still sees the previous thread (or a stop
+                        // raced ahead of this claim): join it, then retry
+                        // once. Never replace a live polling instance.
+                        runner.callAttr("wait_stopped", bot.id, 5.0);
+                    }
+                }
+                synchronized (st) {
+                    if (st.generation != gen) {
+                        // Stop pressed while starting: cancel polling now.
+                        try { runner.callAttr("stop_bot", bot.id, st.generation); }
+                        catch (Throwable ignored) {}
+                        return;
+                    }
+                    st.starting = false;
+                    st.restarting = false;
+                    st.stopping = false;
+                    if (started) {
+                        st.running = true;
+                        st.startedAt = System.currentTimeMillis();
+                        st.lastError = "";
+                    } else if (runner.callAttr("is_running", bot.id).toBoolean()) {
+                        // The one existing instance owns the state.
+                        st.running = true;
+                        LogStore.add(bot.id, "WARN", "Bot is already running");
+                    } else {
                         st.running = false;
-                        st.stopping = true;
+                        st.nextRestartAt = System.currentTimeMillis() + 30000;
+                        LogStore.add(bot.id, "WARN",
+                                "Bot did not start; watchdog will retry.");
+                    }
+                }
+                if (STOP_REQUESTED.contains(bot.id)) {
+                    try { runner.callAttr("stop_bot", bot.id, st.generation); }
+                    catch (Throwable ignored) {}
+                    synchronized (st) {
+                        if (st.generation == gen) {
+                            st.running = false;
+                            st.stopping = true;
+                        }
                     }
                 }
                 persistRunning();
             } catch (Throwable t) {
-                if (gen == st.generation) {
-                    st.running = false;
-                    st.stopping = false;
-                    st.lastError = String.valueOf(t);
-                    // Desired entry is kept; the watchdog retries, but
-                    // not in a tight loop.
-                    st.nextRestartAt = System.currentTimeMillis() + 30000;
+                synchronized (st) {
+                    if (st.generation == gen) {
+                        st.running = false;
+                        st.starting = false;
+                        st.restarting = false;
+                        st.stopping = false;
+                        st.lastError = String.valueOf(t);
+                        st.nextRestartAt = System.currentTimeMillis() + 30000;
+                    }
                 }
                 LogStore.add(bot.id, "ERROR", "Engine failed to start bot: " + t);
             }
             updateService();
         }, "leafhost-start");
-        // Bot start path is user-visible latency; keep it foreground-ish.
         startThread.setPriority(Perf.hyper(appCtx)
                 ? Thread.MAX_PRIORITY - 2 : Thread.NORM_PRIORITY);
         startThread.start();
     }
 
     /**
-     * Instant stop state: running=false and stopping=true are set
-     * immediately, so the UI shows Stopped and "Bot stopped" is logged
-     * without waiting for the bot thread/process to exit cooperatively.
-     * Returns whether an instance was running or still exiting.
+     * Instant stop state: running/starting/restarting are cleared and the
+     * generation is bumped immediately (cancelling any pending launch), so
+     * the UI shows Stopped at once while the old instance cancels polling
+     * cooperatively. Returns whether an instance/claim was active.
      */
     private static boolean stopInternal(BotStore.Bot bot, boolean forRestart,
-                                        boolean signalPython) {
+                                        long restartSeq) {
         State st = state(bot.id);
-        boolean wasRunning = st.running || st.stopping;
-        st.nextRestartAt = 0;
-        if (forRestart) {
-            // Manual restart: crash backoff never applies.
-            st.restarts = 0;
-            st.restarting = true;
-        } else {
-            st.restarting = false;
-            removeDesired(bot.id);
-        }
-        st.running = false;
-        st.stopping = true;
-        if (isNode(bot)) {
-            if (!forRestart) {
-                java.util.Set<String> desired = readDesired();
-                desired.remove(bot.id);
-                writeDesired(desired);
-                deleteMarker(bot, ".restart");
-                writeMarker(bot, ".stop");
+        final boolean wasActive;
+        final long stopGen;
+        synchronized (st) {
+            wasActive = st.running || st.starting || st.stopping || st.restarting;
+            boolean wasInstance = st.running || st.starting || st.stopping;
+            st.nextRestartAt = 0;
+            if (forRestart) {
+                st.restarts = 0;
+                st.restarting = true;
+            } else {
+                st.restartSeq++; // cancel any restart waiter
+                st.restarting = false;
             }
+            st.starting = false;
+            st.running = false;
+            st.stopping = wasInstance;
+            stopGen = ++st.generation; // invalidate pending launch claims
+        }
+        if (!forRestart) removeDesired(bot.id);
+        if (isNode(bot)) {
+            java.util.Set<String> desired = readDesired();
+            desired.remove(bot.id);
+            writeDesired(desired);
+            deleteMarker(bot, ".restart");
+            writeMarker(bot, ".stop");
             persistRunning();
-            if (!forRestart) LogStore.add(bot.id, "INFO", "Bot stopped");
-            return wasRunning;
+            if (!forRestart && wasActive) LogStore.add(bot.id, "INFO", "Bot stopped");
+            return wasActive;
         }
         if ("java".equals(bot.language)) {
             JavaDexRunner.stop(bot);
-            st.running = false;
-            st.stopping = true;
-            if (!forRestart) LogStore.add(bot.id, "INFO", "Bot stopped");
-            return wasRunning;
+            if (!forRestart && wasActive) LogStore.add(bot.id, "INFO", "Bot stopped");
+            return wasActive;
         }
         STOP_REQUESTED.add(bot.id);
-        if (!forRestart) LogStore.add(bot.id, "INFO", "Bot stopped");
-        if (signalPython) {
-            new Thread(() -> {
-                try {
-                    Python.getInstance().getModule("runner")
-                            .callAttr("stop_bot", bot.id);
-                } catch (Throwable ignored) {}
-            }, "leafhost-stop").start();
-        }
-        return wasRunning;
+        if (!forRestart && wasActive) LogStore.add(bot.id, "INFO", "Bot stopped");
+        // Signal + join on a side thread: UI stays instant, and the
+        // runner records stopGen so a launch claim that raced ahead of
+        // this stop can never register a polling instance afterwards.
+        new Thread(() -> {
+            try {
+                Python.getInstance().getModule("runner")
+                        .callAttr("stop_bot", bot.id, stopGen);
+            } catch (Throwable ignored) {}
+        }, "leafhost-stop").start();
+        return wasActive;
     }
 
     public static void stop(Context c, BotStore.Bot bot) {
         init(c);
-        ActivityLog.record(appCtx, "bot_stopped", bot.id, bot.name);
-        stopInternal(bot, false, true);
+        boolean wasActive = stopInternal(bot, false, 0);
+        if (wasActive) ActivityLog.record(appCtx, "bot_stopped", bot.id, bot.name);
         persistRunning();
         updateService();
     }
 
     /**
-     * Instant restart: no fixed delay. Python waits only until the old
-     * thread actually exits (polled every 50ms, at most about 3s, then
-     * the runner replaces the still-dying instance). Node uses a
-     * .restart marker the supervisor polls every 100ms while the bot
-     * stays in the desired set. Crash backoff is reset, so a manual
-     * restart is never delayed by it.
+     * Instant RESTARTING UI, single instance: the old instance is stopped
+     * totally (polling cancelled), the restart waiter joins it (fast poll
+     * about 5s, then slower — never a duplicate start), and only then
+     * claims and launches the new instance. Double-tap restart, resume
+     * and watchdog during the wait are all no-ops. Crash backoff never
+     * applies to a manual restart.
      */
     public static void restart(Context c, BotStore.Bot bot) {
         init(c);
@@ -645,66 +838,33 @@ public final class BotEngine {
             start(c, bot, true);
             return;
         }
-        final long seq = ++st.restartSeq;
-        st.restarts = 0;
-        st.nextRestartAt = 0;
-        st.restarting = true;
+        final long seq;
+        final boolean hadInstance;
+        synchronized (st) {
+            if (st.restarting) return; // one restart already in progress
+            hadInstance = st.running || st.starting || st.stopping;
+            seq = ++st.restartSeq;
+            st.restarts = 0;
+            st.nextRestartAt = 0;
+            st.restarting = true; // RESTARTING shows instantly
+        }
         LogStore.add(bot.id, "INFO", "Restarting bot");
-        if (isNode(bot)) {
-            ActivityLog.record(appCtx, "bot_restarted", bot.id,
-                    bot.name + " (" + bot.languageLabel() + ")");
-            addDesired(bot.id);
-            BotStore.ensureDb(bot.dir);
-            deleteMarker(bot, ".stop");
-            writeMarker(bot, ".restart");
-            java.util.Set<String> desired = readDesired();
-            desired.add(bot.id);
-            writeDesired(desired);
-            st.generation++;
-            st.stopping = false;
-            st.running = true;
-            st.startedAt = System.currentTimeMillis();
-            st.lastError = "";
-            persistRunning();
-            ensureService();
-            ensureNodeService();
-            // The supervisor clears this via refreshNodeStates when the
-            // fresh instance reports running; this timeout only stops
-            // the status sticking at Restarting if the engine is down.
-            MAIN.postDelayed(() -> {
-                if (st.restartSeq == seq) st.restarting = false;
-            }, 2000);
-            return;
-        }
-        if ("java".equals(bot.language)) {
-            stopInternal(bot, true, true);
-            start(c, bot, true);
-            return;
-        }
-        boolean wasRunning = stopInternal(bot, true, false);
-        if (!wasRunning) {
-            start(c, bot, true);
+        ActivityLog.record(appCtx, "bot_restarted", bot.id,
+                bot.name + " (" + bot.languageLabel() + ")");
+        addDesired(bot.id);
+        ensureService();
+        stopInternal(bot, true, seq);
+        if (!hadInstance) {
+            claimAndLaunch(bot, true, seq, false);
             return;
         }
         new Thread(() -> {
-            try {
-                PyObject runner = Python.getInstance().getModule("runner");
-                runner.callAttr("stop_bot", bot.id);
-                long deadline = System.currentTimeMillis() + 3000;
-                while (System.currentTimeMillis() < deadline) {
-                    if (st.restartSeq != seq || !st.restarting) return;
-                    boolean stopping = runner.callAttr("is_stopping", bot.id)
-                            .toBoolean();
-                    if (!stopping) break;
-                    Thread.sleep(50);
-                }
-            } catch (Throwable ignored) {
-                // Start anyway: the runner replaces a stopping instance.
+            if (!waitForOldExit(bot, 0, seq)) return;
+            synchronized (st) {
+                if (st.restartSeq != seq || !st.restarting) return;
+                st.stopping = false;
             }
-            // A manual stop/start or a newer restart since this request
-            // wins; do not start a second time.
-            if (st.restartSeq != seq || !st.restarting) return;
-            start(appCtx, bot, true);
+            claimAndLaunch(bot, true, seq, false);
         }, "leafhost-restart").start();
     }
 
@@ -712,7 +872,7 @@ public final class BotEngine {
         init(c);
         Set<String> ids = desiredRunning(appCtx);
         for (BotStore.Bot bot : BotStore.list(appCtx)) {
-            if (isRunning(bot.id) || isStopping(bot.id)
+            if (isRunning(bot.id) || isStarting(bot.id) || isStopping(bot.id)
                     || isRestarting(bot.id) || ids.contains(bot.id)) {
                 stop(appCtx, bot);
             }

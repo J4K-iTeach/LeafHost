@@ -9,7 +9,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Android-8%2B%20(API%2026)-green" alt="Android 8+ (API 26)">
   <img src="https://img.shields.io/badge/ABI-arm64--v8a-lightgrey" alt="arm64-v8a only">
-  <img src="https://img.shields.io/badge/version-0.4.5%20BETA-orange" alt="Version 0.4.5 BETA">
+  <img src="https://img.shields.io/badge/version-0.4.6%20BETA-orange" alt="Version 0.4.6 BETA">
 </p>
 
 <p align="center"><strong>Run Telegram and Discord bots on your own phone — no cloud hosting bill, no login.</strong></p>
@@ -21,16 +21,19 @@ install packages in-app, press **Start**, and watch live logs — all on the
 phone in your hand.
 
 > [!WARNING]
-> **BETA — V0.4.5**
+> **BETA — V0.4.6**
 >
 > - LeafHost is in beta. Expect rough edges and please report bugs with your
 >   device model, Android version and the bot's log output.
 > - **Phone test pending:** the current build still needs confirmation on the
 >   maintainer's Samsung A05. Do not treat a successful CI build as proof it
 >   runs correctly on a real device yet.
-> - **Relay not connected:** the moderation relay is not deployed yet
->   (`RELAY_URL` is empty), so relay sync is an offline no-op and the app
->   currently runs fully local. See [Privacy and moderation](#privacy-and-moderation).
+> - **Relay connected (V0.4.6):** the app registers its LeafHost ID on
+>   launch, syncs disclosed activity metadata and queued bug reports,
+>   and sends a silent 60-second heartbeat (running-bot count, app
+>   version, platform) while the app/foreground service is alive, so
+>   the Owner/Moderators see users online. Bot tokens and env secrets
+>   are never uploaded. See [Privacy and moderation](#privacy-and-moderation).
 
 ## Why LeafHost?
 
@@ -270,9 +273,13 @@ LeafHost is **local-first**:
   moderation** — the Owner/Moderators can review the disclosed metadata and
   flagged files described above. That is the trade-off that makes moderation
   possible, and it is stated here rather than buried.
-- **Relay not deployed yet:** `RELAY_URL` is currently empty, so sync is an
-  offline no-op and the app runs fully local today. The client contract is
-  documented so the behaviour is auditable before the relay ever connects.
+- **Relay connected (V0.4.6):** `RELAY_URL` points at the deployed
+  relay. On launch the app registers its LeafHost ID and syncs existing
+  unsynced activity, queued bug reports, bot-list metadata and its own
+  status; a deduped heartbeat then reports online status (running-bot
+  count, app version, platform) every 60 seconds while the app process
+  and/or the foreground service is alive, backing off silently on
+  failure. The client contract is documented so the behaviour is auditable.
 
 Read the full texts: [Privacy Policy](PRIVACY.md) · [Terms of Use](TERMS.md) ·
 [Relay API contract](docs/RELAY_API.md)
@@ -352,7 +359,7 @@ LeafHost/
 - [x] Backup that survives uninstall (SAF), permissions onboarding
 - [x] Permanent signing so updates install over previous versions
 - [ ] Confirm V0.3.2 on the maintainer's Samsung A05 (phone test)
-- [ ] Deploy the private moderation relay and connect `RELAY_URL`
+- [x] Deploy the private moderation relay and connect `RELAY_URL` (V0.4.6, with launch register/sync + 60s heartbeat)
 - [ ] PHP runtime module
 - [ ] Go runtime module
 - [ ] Gradle wrapper (`gradlew`) committed to the repo

@@ -38,10 +38,14 @@ import java.util.Set;
  * no relay is configured they queue on-device in report-queue.json
  * (cap 20) and flush on the next sync. See docs/RELAY_API.md.
  *
- * While Identity.RELAY_URL is empty (or not https) every call is an
- * offline no-op and the app runs fully local. When configured, sync runs
- * on a background thread, best-effort: failures are swallowed and retried
- * on the next trigger (app start, or debounced after activity events).
+ * Identity.RELAY_URL points at the deployed relay by default (V0.4.6).
+ * On every main-process launch the app registers its LeafHost ID and
+ * syncs existing unsynced activity + queued bug reports, then sends a
+ * silent heartbeat every 60s while the app process and/or the
+ * RuntimeService foreground service is alive, so the Admin panel shows
+ * the user online with a running-bot count. Sync/heartbeat run on
+ * background threads, best-effort: failures back off and never spam logs.
+ * If RELAY_URL were empty/non-https every call would be an offline no-op.
  */
 public final class RelayClient {
     private RelayClient() {}
@@ -56,29 +60,149 @@ public final class RelayClient {
     static final int MAX_QUEUED_REPORTS = 20;
     private static final Object REPORT_LOCK = new Object();
 
+    public static final String APP_VERSION = "0.4.6";
+    private static final long HEARTBEAT_MS = 60_000L;
+    private static final long HEARTBEAT_MAX_BACKOFF_MS = 5 * 60_000L;
+
     private static final Handler HANDLER = new Handler(Looper.getMainLooper());
     private static final Object LOCK = new Object();
     private static boolean running;
+    private static long syncStartedAt;
     private static boolean pendingAgain;
     private static Runnable pendingCallback;
+    private static Runnable debounceRunnable;
+
+    // Heartbeat keep-alive sources: the app process (LeafApp/MainActivity)
+    // and the RuntimeService foreground service. One deduped scheduler
+    // serves both, so swipe-close (service alive, UI gone) and normal use
+    // (UI alive, no bots/service) both keep the user online exactly once.
+    private static Context heartbeatCtx;
+    private static boolean appAlive;
+    private static boolean serviceAlive;
+    private static boolean heartbeatScheduled;
+    private static boolean heartbeatInFlight;
+    private static long heartbeatDelayMs = HEARTBEAT_MS;
 
     public static boolean configured() {
         return Identity.relayConfigured();
     }
 
+    /**
+     * Main-process launch (LeafApp): register this LeafHost ID, sync
+     * existing unsynced activity + queued bug reports + bot list + own
+     * status, and start the heartbeat scheduler. All deduped, so the
+     * MainActivity/RuntimeService calls that follow are no-ops.
+     */
+    public static void onAppLaunch(Context c) {
+        if (c == null || !configured() || inNodeProcess(c)) return;
+        synchronized (LOCK) { appAlive = true; }
+        startHeartbeat(c);
+        syncNow(c, null);
+    }
+
+    /** RuntimeService foreground alive: keep heartbeating after swipe-close. */
+    public static void onServiceAlive(Context c) {
+        if (c == null || !configured() || inNodeProcess(c)) return;
+        synchronized (LOCK) { serviceAlive = true; }
+        startHeartbeat(c);
+    }
+
+    /** Service gone: heartbeat continues only while the app process lives. */
+    public static void onServiceDestroyed() {
+        synchronized (LOCK) { serviceAlive = false; }
+        maybeStopHeartbeat();
+    }
+
+    /** Start the single heartbeat scheduler if it is not already running. */
+    public static void startHeartbeat(Context c) {
+        if (c == null || !configured() || inNodeProcess(c)) return;
+        synchronized (LOCK) {
+            heartbeatCtx = c.getApplicationContext();
+            if (heartbeatScheduled || heartbeatInFlight) return;
+            heartbeatScheduled = true;
+        }
+        // First heartbeat shortly after launch (registration sync runs
+        // alongside it; the small delay lets resume claim starting bots
+        // so runningBots is accurate); then one POST every 60s.
+        HANDLER.postDelayed(HEARTBEAT_TICK, 5000L);
+    }
+
+    private static void maybeStopHeartbeat() {
+        synchronized (LOCK) {
+            if (appAlive || serviceAlive) return;
+            heartbeatScheduled = false;
+        }
+        HANDLER.removeCallbacks(HEARTBEAT_TICK);
+    }
+
+    private static final Runnable HEARTBEAT_TICK = new Runnable() {
+        @Override public void run() {
+            final Context app;
+            synchronized (LOCK) {
+                heartbeatScheduled = false;
+                if ((!appAlive && !serviceAlive) || heartbeatCtx == null
+                        || !configured()) return;
+                if (heartbeatInFlight) {
+                    // Previous POST still running: check again in 60s
+                    // instead of stacking a second heartbeat.
+                    heartbeatScheduled = true;
+                    HANDLER.postDelayed(this, HEARTBEAT_MS);
+                    return;
+                }
+                heartbeatInFlight = true;
+                app = heartbeatCtx;
+            }
+            new Thread(() -> {
+                boolean ok = false;
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("leafhostId", Identity.leafHostId(app));
+                    body.put("runningBots", BotEngine.runningCount());
+                    body.put("appVersion", APP_VERSION);
+                    body.put("platform", "android");
+                    postJson("/v1/users/heartbeat", body);
+                    ok = true;
+                } catch (Exception ignored) {
+                    // Silent: no log spam for a dead relay / no internet.
+                }
+                long delay;
+                synchronized (LOCK) {
+                    heartbeatInFlight = false;
+                    heartbeatDelayMs = ok ? HEARTBEAT_MS
+                            : Math.min(HEARTBEAT_MAX_BACKOFF_MS,
+                                    Math.max(HEARTBEAT_MS, heartbeatDelayMs * 2));
+                    delay = heartbeatDelayMs;
+                    if ((appAlive || serviceAlive) && !heartbeatScheduled) {
+                        heartbeatScheduled = true;
+                        HANDLER.postDelayed(HEARTBEAT_TICK, delay);
+                    }
+                }
+            }, "leafhost-heartbeat").start();
+        }
+    };
+
     /** Immediate background sync (app start). Callback runs on the sync
-     *  thread after a completed sync attempt; may be null. */
+     *  thread after a completed sync attempt; may be null. A second call
+     *  while the launch sync is still running only attaches its callback
+     *  (LeafApp + MainActivity must not sync twice back-to-back). */
     public static void syncNow(Context c, Runnable afterSync) {
         if (c == null || !configured() || inNodeProcess(c)) return;
-        start(c.getApplicationContext(), afterSync);
+        start(c.getApplicationContext(), afterSync, false);
     }
 
     /** Debounced background sync after activity events. */
     public static void scheduleSync(Context c) {
         if (c == null || !configured() || inNodeProcess(c)) return;
         final Context app = c.getApplicationContext();
-        HANDLER.removeCallbacksAndMessages(null);
-        HANDLER.postDelayed(() -> start(app, null), DEBOUNCE_MS);
+        synchronized (LOCK) {
+            // Remove only our own debounce runnable: wiping every handler
+            // callback would also kill the heartbeat scheduler.
+            if (debounceRunnable != null) {
+                HANDLER.removeCallbacks(debounceRunnable);
+            }
+            debounceRunnable = () -> start(app, null, true);
+            HANDLER.postDelayed(debounceRunnable, DEBOUNCE_MS);
+        }
     }
 
     // The :node process must stay light and its bot-running state is not
@@ -92,14 +216,21 @@ public final class RelayClient {
         }
     }
 
-    private static void start(Context app, Runnable afterSync) {
+    private static void start(Context app, Runnable afterSync,
+                              boolean forceAgain) {
         synchronized (LOCK) {
             if (running) {
-                pendingAgain = true;
+                // Activity events during a sync need one more pass; a
+                // duplicate launch syncNow within 20s does not.
+                if (forceAgain
+                        || System.currentTimeMillis() - syncStartedAt > 20_000L) {
+                    pendingAgain = true;
+                }
                 if (afterSync != null) pendingCallback = afterSync;
                 return;
             }
             running = true;
+            syncStartedAt = System.currentTimeMillis();
         }
         new Thread(() -> {
             try {
@@ -518,7 +649,7 @@ public final class RelayClient {
         conn.setConnectTimeout(TIMEOUT_MS);
         conn.setReadTimeout(TIMEOUT_MS);
         conn.setRequestProperty("Accept", "application/json");
-        conn.setRequestProperty("User-Agent", "LeafHost/0.4.5");
+        conn.setRequestProperty("User-Agent", "LeafHost/" + APP_VERSION);
         return conn;
     }
 

@@ -38,6 +38,9 @@ public class RuntimeService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         BotEngine.init(this);
+        // Keep the relay heartbeat alive while the foreground service is
+        // alive (e.g. after swipe-close), deduped with the app scheduler.
+        RelayClient.onServiceAlive(this);
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null && nm.getNotificationChannel(CHANNEL) == null) {
             NotificationChannel ch = new NotificationChannel(
@@ -51,6 +54,7 @@ public class RuntimeService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        RelayClient.onServiceAlive(this);
         if (intent != null && ACTION_STOP_ALL.equals(intent.getAction())) {
             BotEngine.stopAll(this);
             releaseLocks();
@@ -164,6 +168,7 @@ public class RuntimeService extends Service {
     }
 
     @Override public void onDestroy() {
+        RelayClient.onServiceDestroyed();
         handler.removeCallbacks(tick);
         releaseLocks();
         // Self-recovery if Android killed the service while bots are wanted.

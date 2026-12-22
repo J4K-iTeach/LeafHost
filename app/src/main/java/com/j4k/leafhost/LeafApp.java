@@ -40,6 +40,11 @@ public class LeafApp extends Application {
             Python.start(new AndroidPlatform(this));
         }
         BotEngine.init(this);
+        // Register + sync existing activity/reports and start the single
+        // 60s heartbeat scheduler on every main-process launch (UI, boot,
+        // package-replaced resume, service start). Deduped in RelayClient;
+        // the :node process never syncs or heartbeats.
+        if (!nodeProcess) RelayClient.onAppLaunch(this);
         Thread.UncaughtExceptionHandler previous =
                 Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {

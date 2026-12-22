@@ -4,9 +4,15 @@ Each bot runs in its own thread inside the single embedded CPython
 interpreter. Stop is cooperative: templates check LEAFHOST_STOP, and
 user code can do the same. A bot that ignores the stop flag keeps its
 thread until it returns or the app process is restarted (Force Restart
-Engine in Settings restarts the app process). Restart does not wait
-for a stopping thread: a new instance replaces it, and the old
-instance's exit report is suppressed by a generation check.
+Engine in Settings restarts the app process).
+
+Single-instance rule (V0.4.6): start_bot NEVER replaces a live or
+still-exiting instance. The claim is registered under the lock before
+the thread starts, stop_bot records the stopped generation (so a launch
+claim that raced ahead of a stop can never register afterwards) and
+joins the bot thread, and restart waits for the old thread to exit
+before the new instance is claimed. Two instances of one bot therefore
+never poll Telegram/Discord at the same time (no Conflict storm).
 """
 
 import gc
@@ -19,8 +25,11 @@ import threading
 import traceback
 
 _bots = {}          # bot_id -> {"stop": Event, "thread": Thread,
-                    #            "generation": int}
+                    #            "generation": int, "state": str,
+                    #            "exited": Event}
 _lock = threading.Lock()
+_stopped_generation = {}  # bot_id -> highest generation a stop cancelled
+_conflict_counts = {}     # bot_id -> suppressed Telegram Conflict lines
 _thread_bot = {}    # thread ident -> (bot_id, callback)
 _router_installed = False
 
@@ -172,6 +181,19 @@ def _flush_logs():
 def _emit(callback, bot_id, level, message):
     global _log_flusher_started
     message = str(message)
+    # Telegram Conflict storm guard for existing bots too (templates have
+    # their own concise handler): another instance polling the same token
+    # must not flood the log with the same error dozens of times.
+    if "Conflict" in message and "getUpdates" in message:
+        with _lock:
+            n = _conflict_counts.get(bot_id, 0) + 1
+            _conflict_counts[bot_id] = n
+        if n == 1 or n % 30 == 0:
+            message = ("WARN Telegram Conflict: another instance is polling "
+                       "this token; this instance backs off (x" + str(n) + ")")
+            level = "WARN"
+        else:
+            return
     if len(message) > 2000:
         message = message[:2000] + "..."
     with _log_queue_lock:
@@ -200,47 +222,66 @@ def _install_router():
     _router_installed = True
 
 
+def _entry_alive(entry):
+    """Claimed (starting), running or stopping counts as alive: only a
+    fully exited entry may be replaced by a new instance."""
+    return bool(entry) and not entry["exited"].is_set()
+
+
 def is_running(bot_id):
     with _lock:
-        entry = _bots.get(bot_id)
-        return bool(entry and entry["thread"].is_alive())
+        return _entry_alive(_bots.get(bot_id))
 
 
 def running_ids():
     with _lock:
-        return [bid for bid, e in _bots.items() if e["thread"].is_alive()]
+        return [bid for bid, e in _bots.items() if _entry_alive(e)]
 
 
-def stop_bot(bot_id):
-    """Signal the bot to stop and return immediately (never blocks).
+def stop_bot(bot_id, generation=0, timeout=5.0):
+    """Signal the bot to stop, fence its generation, and JOIN its thread.
 
-    The bot thread exits cooperatively when its code checks
-    LEAFHOST_STOP; templates poll it every 0.2s (or wait on it), so a
-    template bot exits almost at once. The caller updates the UI to
-    Stopped immediately and does not wait for this thread.
+    Returns True once no instance of this bot is alive. Joining is
+    bounded (default 5s) and happens on the caller's thread; BotEngine
+    calls this from a side thread / restart waiter, so the UI already
+    showed Stopped/Restarting instantly. A template bot cancels polling
+    via its 0.1s watcher + stop_running() and exits almost at once.
+    Code ignoring LEAFHOST_STOP keeps its thread past the timeout; the
+    entry stays claimed, so no duplicate instance can start meanwhile.
+    `generation` is BotEngine's post-stop generation: any launch claim
+    at or below it that raced ahead of this stop is refused.
     """
     with _lock:
         entry = _bots.get(bot_id)
-    if entry:
-        entry["stop"].set()
+        try:
+            gen = int(generation or 0)
+        except Exception:
+            gen = 0
+        if gen > _stopped_generation.get(bot_id, -1):
+            _stopped_generation[bot_id] = gen
+        if entry:
+            entry["state"] = "stopping"
+    if not entry:
         return True
-    return False
+    entry["stop"].set()
+    thread = entry["thread"]
+    if thread is not None and thread is not threading.current_thread():
+        thread.join(timeout)
+    return entry["exited"].is_set()
 
 
 def is_stopping(bot_id):
     """True while a signalled bot thread is still exiting."""
     with _lock:
         entry = _bots.get(bot_id)
-    return bool(entry and entry["thread"].is_alive()
-                and entry["stop"].is_set())
+    return bool(_entry_alive(entry) and entry["stop"].is_set())
 
 
-def wait_stopped(bot_id, timeout=3.0):
-    """Wait up to `timeout` seconds for the current entry to exit.
+def wait_stopped(bot_id, timeout=5.0):
+    """Join the current entry's thread for up to `timeout` seconds.
 
     Returns True if no bot thread for this id is alive afterwards.
-    A replacement entry started meanwhile is not waited on: only the
-    thread that was current when this was called is joined.
+    Only the thread that was current when this was called is joined.
     """
     with _lock:
         entry = _bots.get(bot_id)
@@ -249,8 +290,9 @@ def wait_stopped(bot_id, timeout=3.0):
     thread = entry["thread"]
     if thread is threading.current_thread():
         return False
-    thread.join(timeout)
-    return not thread.is_alive()
+    if thread is not None:
+        thread.join(timeout)
+    return entry["exited"].is_set()
 
 
 def _is_current(bot_id, entry):
@@ -286,26 +328,30 @@ def _apply_perf_tuning(mode):
 
 def start_bot(bot_id, folder, env_json, callback, entry="main.py",
               generation=0):
-    """Start the entry file inside a structured bot project folder.
+    """Claim and start the one instance of this bot.
 
-    Instant restart: if the previous instance is still exiting after
-    being signalled to stop, it is replaced immediately instead of
-    making the user wait for it. The old thread is a daemon; its
-    generation check in _run's finally block stops it from reporting
-    an exit (or clearing state) for the newer run. Note the shared
-    interpreter caveat: cwd/os.environ/sys.path are process-wide, so
-    a dying instance and its replacement briefly share them.
+    Returns False (no-op) when an instance is already starting, running
+    or still stopping, or when a stop already cancelled this generation.
+    The claim is registered under the lock BEFORE the thread starts, so
+    concurrent start/resume/watchdog calls cannot both pass the check.
     """
     _install_router()
     _install_signal_guards()
     with _lock:
+        try:
+            gen = int(generation or 0)
+        except Exception:
+            gen = 0
+        if gen and gen <= _stopped_generation.get(bot_id, -1):
+            return False  # a stop raced ahead of this launch claim
         existing = _bots.get(bot_id)
-        if existing and existing["thread"].is_alive() \
-                and not existing["stop"].is_set():
-            return False
+        if _entry_alive(existing):
+            return False  # single instance: never replace a live bot
+        _conflict_counts.pop(bot_id, None)
         stop_event = threading.Event()
         record = {"stop": stop_event, "thread": None,
-                  "generation": generation}
+                  "generation": generation, "state": "starting",
+                  "exited": threading.Event()}
         thread = threading.Thread(
             target=_run,
             args=(bot_id, folder, env_json, callback, stop_event, entry,
@@ -322,6 +368,8 @@ def start_bot(bot_id, folder, env_json, callback, entry="main.py",
 def _run(bot_id, folder, env_json, callback, stop_event, entry="main.py",
          record=None):
     _install_signal_guards()
+    if record is not None:
+        record["state"] = "running"
     _thread_bot[threading.get_ident()] = (bot_id, callback)
     error = ""
     try:
@@ -415,6 +463,9 @@ def _run(bot_id, folder, env_json, callback, stop_event, entry="main.py",
         # exit. A dying instance replaced by an instant restart must
         # not clobber the newer run's state or desired-running entry.
         is_current = record is None or _is_current(bot_id, record)
+        if record is not None:
+            record["state"] = "exited"
+            record["exited"].set()
         if is_current:
             with _lock:
                 if record is not None and _bots.get(bot_id) is record:
