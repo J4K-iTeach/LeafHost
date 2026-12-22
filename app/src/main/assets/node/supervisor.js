@@ -25,13 +25,57 @@ const running = new Map(); // botId -> {startedAt, restarts, env, dir}
 const errors = {};
 
 function clean(s) { return String(s == null ? '' : s).replace(/[\t\r\n]+/g, ' ').slice(0, 2000); }
+// Spam-proof log pipeline: identical lines coalesce into a repeat count,
+// unique-line floods are sampled per bot (ERROR always passes), and the
+// file is written in batches instead of one appendFileSync per line, so
+// a bot spamming console.log cannot stall the event loop or fill disk.
+let perfMode = process.env.LEAFHOST_PERF || 'hypersonic';
+const logBuffer = [];
+let logDropped = 0;
+const lastLogByKey = new Map(); // key -> {count, at}
+const rateByBot = new Map();    // botId -> {windowStart, count, dropped}
+function flushLogs() {
+  if (!logBuffer.length && !logDropped) return;
+  const lines = logBuffer.splice(0, logBuffer.length);
+  if (logDropped > 0) {
+    lines.push('leafhost\tWARN\tLog spam guard: ' + logDropped +
+      ' extra log lines sampled (bots keep running)');
+    logDropped = 0;
+  }
+  try { fs.appendFileSync(LOGFILE, lines.join('\n') + '\n'); } catch (e) {}
+}
+setInterval(flushLogs, 100);
 function log(botId, level, message) {
   let msg = clean(message);
   const prefixes = ['OK ', 'MSG ', 'WARN ', 'DB ', 'ERROR ', 'INFO '];
   for (const pre of prefixes) {
     if (msg.startsWith(pre)) { level = pre.trim(); msg = msg.slice(pre.length); break; }
   }
-  try { fs.appendFileSync(LOGFILE, clean(botId) + '\t' + level + '\t' + msg + '\n'); } catch (e) {}
+  const now = Date.now();
+  const key = botId + '|' + level + '|' + msg;
+  const prev = lastLogByKey.get(key);
+  if (prev && now - prev.at < 10000) {
+    prev.count++; prev.at = now;
+    if (prev.count % 100 === 0) {
+      logBuffer.push(clean(botId) + '\t' + level + '\t' + msg +
+        '  (x' + prev.count + ')');
+    }
+    return;
+  }
+  if (lastLogByKey.size > 4000) lastLogByKey.clear();
+  lastLogByKey.set(key, { count: 1, at: now });
+  if (level !== 'ERROR' && botId !== 'leafhost') {
+    let r = rateByBot.get(botId);
+    if (!r || now - r.windowStart >= 1000) {
+      r = { windowStart: now, count: 0, dropped: 0 };
+      rateByBot.set(botId, r);
+    }
+    const limit = perfMode === 'hypersonic' ? 1000 : 300;
+    if (++r.count > limit) { logDropped++; return; }
+  }
+  if (logBuffer.length >= 5000 && level !== 'ERROR') { logDropped++; return; }
+  logBuffer.push(clean(botId) + '\t' + level + '\t' + msg);
+  if (level === 'ERROR' || logBuffer.length >= 500) flushLogs();
 }
 function writeState() {
   const r = {};
@@ -81,6 +125,7 @@ global.leafhost = {
     if (!s) return false;
     return fs.existsSync(path.join(s.dir, '.stop')) || !desiredSet.has(s.botId);
   },
+  get perf() { return perfMode; },
   get botDir() { const s = als.getStore(); return s ? s.dir : FILES; },
   get botId() { const s = als.getStore(); return s ? s.botId : ''; },
 };
@@ -175,6 +220,7 @@ function startBot(botId) {
   als.run({ botId, env, dir }, () => {
     try {
       for (const k of Object.keys(env)) process.env[k] = env[k];
+      process.env.LEAFHOST_PERF = perfMode;
       process.chdir(dir);
       // Project node_modules must resolve even for compiled TS output.
       try {
@@ -230,6 +276,7 @@ process.on('unhandledRejection', e => {
 
 function poll() {
   const desired = readJson(DESIRED, { bots: [] });
+  if (desired.perf) perfMode = desired.perf;
   desiredSet = new Set(desired.bots || []);
   for (const id of desiredSet) if (!running.has(id)) startBot(id);
   for (const id of Array.from(running.keys())) {
@@ -243,7 +290,7 @@ function poll() {
 log('leafhost', 'OK', 'Node ' + process.version + ' engine ready');
 writeState();
 poll();
-setInterval(poll, 1000);
+setInterval(poll, 500);
 setInterval(writeState, 2000);
 // Keep event loop alive even with zero bots.
 setInterval(() => {}, 60000);

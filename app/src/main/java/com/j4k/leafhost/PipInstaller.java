@@ -262,12 +262,75 @@ public final class PipInstaller {
             File req = new File(botDir, "requirements.txt");
             if (!req.isFile()) return true;
             File marker = new File(packagesDir(botDir), ".requirements.sha256");
-            if (!marker.isFile()) return false;
-            String saved = new String(readAll(marker), StandardCharsets.UTF_8).trim();
-            return saved.equals(sha256Hex(readAll(req)));
+            if (marker.isFile()) {
+                String saved = new String(readAll(marker), StandardCharsets.UTF_8).trim();
+                if (saved.equals(sha256Hex(readAll(req)))) return true;
+            }
+            // No (matching) install marker: still up to date when every
+            // requirement is already bundled in the APK (e.g. the Telegram
+            // template's python-telegram-bot) or installed for this bot.
+            // Without this, bundled-only requirements warned on every start.
+            return requirementsSatisfied(botDir, req, new HashSet<>());
         } catch (Exception e) {
             return false;
         }
+    }
+
+    private static boolean requirementsSatisfied(File botDir, File req,
+                                                 Set<String> seenFiles) throws Exception {
+        if (!seenFiles.add(req.getCanonicalPath())) return true;
+        List<String> lines = new ArrayList<>();
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(
+                new FileInputStream(req), StandardCharsets.UTF_8))) {
+            String line;
+            StringBuilder pending = new StringBuilder();
+            while ((line = r.readLine()) != null) {
+                String t = line.trim();
+                if (t.endsWith("\\")) {
+                    pending.append(t, 0, t.length() - 1).append(' ');
+                    continue;
+                }
+                pending.append(t);
+                lines.add(pending.toString().trim());
+                pending.setLength(0);
+            }
+            if (pending.length() > 0) lines.add(pending.toString().trim());
+        }
+        for (String raw : lines) {
+            String t = raw;
+            if (t.isEmpty() || t.startsWith("#")) continue;
+            int hash = t.indexOf(" #");
+            if (hash > 0) t = t.substring(0, hash).trim();
+            t = t.replaceAll("\\s+--hash=\\S+", "").trim();
+            if (t.startsWith("-r ") || t.startsWith("--requirement ")) {
+                File sub = new File(req.getParentFile(),
+                        t.substring(t.indexOf(' ') + 1).trim());
+                if (!sub.isFile() || !requirementsSatisfied(botDir, sub, seenFiles)) {
+                    return false;
+                }
+                continue;
+            }
+            if (t.startsWith("-")) continue; // pip option line, nothing to install
+            if (t.contains("://") || t.startsWith("git+") || t.contains(" @ ")) {
+                return false; // URL requirement cannot be verified as installed
+            }
+            int semi = t.indexOf(';');
+            if (semi > 0) {
+                if (!markerApplies(t.substring(semi + 1), new HashSet<>())) continue;
+                t = t.substring(0, semi).trim();
+            }
+            Matcher m = SPEC.matcher(t);
+            if (!m.matches()) return false;
+            String name = normalize(m.group(1));
+            if (isBundled(name)) continue;
+            String versionSpec = m.group(4) == null ? "" : m.group(4).trim();
+            if (versionSpec.startsWith("(") && versionSpec.endsWith(")")) {
+                versionSpec = versionSpec.substring(1, versionSpec.length() - 1).trim();
+            }
+            String already = installedVersion(botDir, name);
+            if (already == null || !satisfies(already, versionSpec)) return false;
+        }
+        return true;
     }
 
     // Name group is greedy: the old alternation
@@ -1341,7 +1404,7 @@ public final class PipInstaller {
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(90000);
             conn.setInstanceFollowRedirects(false);
-            conn.setRequestProperty("User-Agent", "LeafHost/0.4.2 (Android; pip installer)");
+            conn.setRequestProperty("User-Agent", "LeafHost/0.4.4 (Android; pip installer)");
             conn.setRequestProperty("Accept", json ? "application/json" : "*/*");
             int code = conn.getResponseCode();
             if (code >= 300 && code < 400) {

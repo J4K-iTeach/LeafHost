@@ -1,0 +1,1 @@
+Hypersonic performance: concurrent Telegram updates, bigger connection pools, per-user anti-spam cooldowns and a rate gate under Telegram/Discord API limits, so command spam keeps working on your own phone. Spam-proof logs coalesce repeats (xN), sample floods, and never freeze the UI. Settings > Performance: Hypersonic/Balanced. Home shows CPU, RAM and thermal state.

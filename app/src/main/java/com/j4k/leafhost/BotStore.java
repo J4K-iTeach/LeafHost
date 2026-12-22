@@ -929,29 +929,122 @@ public final class BotStore {
             + "def env(key, default=''):\n"
             + "    return ENV.get(key) or os.environ.get(key, default)\n"
             + "def should_stop():\n"
-            + "    return bool(STOP and STOP.is_set())\n\n";
+            + "    return bool(STOP and STOP.is_set())\n"
+            + "# Performance mode from Settings (Balanced / Hypersonic).\n"
+            + "PERF = env('LEAFHOST_PERF', 'hypersonic')\n"
+            + "HYPER = PERF == 'hypersonic'\n"
+            + "# Per-user anti-spam cooldown: even if someone spams commands,\n"
+            + "# the bot answers each user at most once per interval, so spam\n"
+            + "# cannot hammer the Telegram/Discord API rate limits.\n"
+            + "_cooldowns = {}\n"
+            + "def cooled_down(user_id, seconds=0.5):\n"
+            + "    now = time.monotonic()\n"
+            + "    if now - _cooldowns.get(user_id, 0) < seconds:\n"
+            + "        return True\n"
+            + "    _cooldowns[user_id] = now\n"
+            + "    if len(_cooldowns) > 10000:\n"
+            + "        _cooldowns.clear()\n"
+            + "    return False\n"
+            + "def open_db(name='data.db'):\n"
+            + "    # SQLite tuned for a phone: WAL + NORMAL sync + big cache =\n"
+            + "    # fast writes under message spam without corrupting data.\n"
+            + "    import sqlite3\n"
+            + "    db = sqlite3.connect(os.path.join(BOT_DIR, name),\n"
+            + "                         check_same_thread=False)\n"
+            + "    db.execute('PRAGMA journal_mode=WAL')\n"
+            + "    db.execute('PRAGMA synchronous=NORMAL')\n"
+            + "    db.execute('PRAGMA cache_size=-8000')\n"
+            + "    db.execute('PRAGMA temp_store=MEMORY')\n"
+            + "    db.execute('PRAGMA busy_timeout=5000')\n"
+            + "    return db\n\n";
 
     private static final String TELEGRAM = HEADER
             + "# Telegram bot (python-telegram-bot, bundled with LeafHost).\n"
             + "# Set BOT_TOKEN in the Env tab (token from @BotFather).\n"
+            + "import asyncio\n"
             + "from telegram import Update\n"
-            + "from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes\n\n"
+            + "from telegram.error import NetworkError\n"
+            + "from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes\n"
+            + "from telegram.request import HTTPXRequest\n"
+            + "\n"
             + "TOKEN = env('BOT_TOKEN')\n"
             + "if not TOKEN:\n"
             + "    print('ERROR set BOT_TOKEN in the Env tab first (from @BotFather)')\n"
-            + "    raise SystemExit(1)\n\n"
+            + "    raise SystemExit(1)\n"
+            + "\n"
+            + "# Weak mobile data: generous timeouts so a slow connection does not\n"
+            + "# kill replies (defaults are only 5s). Polling gets an even longer\n"
+            + "# read timeout because get_updates long-polls for 30s per request.\n"
+            + "_pool = 32 if HYPER else 16\n"
+            + "_request = HTTPXRequest(connection_pool_size=_pool, connect_timeout=30,\n"
+            + "                        read_timeout=30, write_timeout=30,\n"
+            + "                        pool_timeout=30, media_write_timeout=60)\n"
+            + "_updates_request = HTTPXRequest(connection_pool_size=8, connect_timeout=30,\n"
+            + "                                read_timeout=60, write_timeout=30,\n"
+            + "                                pool_timeout=30)\n"
+            + "\n"
+            + "# Outgoing rate limiter: Telegram allows roughly 30 messages/\n"
+            + "# second per bot. Staying under it means spam bursts queue for\n"
+            + "# a moment instead of earning a flood-wait ban. (AIORateLimiter\n"
+            + "# needs the aiolimiter extra, not bundled, so this is built in.)\n"
+            + "_send_times = []\n"
+            + "_send_lock = asyncio.Lock()\n"
+            + "async def _rate_gate():\n"
+            + "    async with _send_lock:\n"
+            + "        now = asyncio.get_event_loop().time()\n"
+            + "        while _send_times and now - _send_times[0] >= 1.0:\n"
+            + "            _send_times.pop(0)\n"
+            + "        if len(_send_times) >= 25:\n"
+            + "            await asyncio.sleep(1.0 - (now - _send_times[0]))\n"
+            + "        _send_times.append(asyncio.get_event_loop().time())\n"
+            + "\n"
+            + "async def _reply(update, text):\n"
+            + "    await _rate_gate()\n"
+            + "    # Retry once on a network timeout instead of losing the reply.\n"
+            + "    for attempt in range(2):\n"
+            + "        try:\n"
+            + "            await update.message.reply_text(text)\n"
+            + "            return\n"
+            + "        except NetworkError as e:\n"
+            + "            if attempt == 0:\n"
+            + "                print('WARN Telegram network error (' + type(e).__name__\n"
+            + "                      + '), retrying reply in 3s...')\n"
+            + "                await asyncio.sleep(3)\n"
+            + "            else:\n"
+            + "                print('WARN reply failed after retry: ' + type(e).__name__\n"
+            + "                      + ' - check the phone internet connection')\n"
+            + "\n"
             + "async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):\n"
-            + "    await update.message.reply_text('Welcome. This bot runs locally on a phone with LeafHost.')\n\n"
+            + "    if cooled_down(update.effective_user.id):\n"
+            + "        return  # spam guard: one answer per user per 0.5s\n"
+            + "    await _reply(update, 'Welcome. This bot runs locally on a phone with LeafHost.')\n"
+            + "\n"
             + "async def echo(update: Update, context: ContextTypes.DEFAULT_TYPE):\n"
+            + "    if cooled_down(update.effective_user.id):\n"
+            + "        return  # spam guard: one answer per user per 0.5s\n"
             + "    print('MSG ' + update.message.text[:80])\n"
-            + "    await update.message.reply_text('Hello from LeafHost. You said: ' + update.message.text)\n\n"
-            + "app = Application.builder().token(TOKEN).build()\n"
+            + "    await _reply(update, 'Hello from LeafHost. You said: ' + update.message.text)\n"
+            + "\n"
+            + "async def _on_error(update, context):\n"
+            + "    # One concise line instead of a full traceback flood per timeout.\n"
+            + "    e = context.error\n"
+            + "    if isinstance(e, NetworkError):\n"
+            + "        print('WARN Telegram network error: ' + type(e).__name__\n"
+            + "              + ' - weak/no internet? Polling keeps retrying.')\n"
+            + "    else:\n"
+            + "        print('ERROR ' + type(e).__name__ + ': ' + str(e)[:200])\n"
+            + "\n"
+            + "# concurrent_updates: handle many spammed commands in parallel\n"
+            + "# instead of one-by-one (your phone CPU does the work locally).\n"
+            + "app = (Application.builder().token(TOKEN)\n"
+            + "       .request(_request).get_updates_request(_updates_request)\n"
+            + "       .concurrent_updates(128 if HYPER else 32).build())\n"
             + "app.add_handler(CommandHandler('start', start))\n"
             + "app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, echo))\n"
+            + "app.add_error_handler(_on_error)\n"
             + "# LeafHost bots run in a worker thread, where OS signal handlers\n"
             + "# are not allowed. stop_signals=None avoids the set_wakeup_fd\n"
             + "# crash; the watcher below stops polling via LEAFHOST_STOP.\n"
-            + "import asyncio\n"
             + "async def _watch_stop(application):\n"
             + "    while not should_stop():\n"
             + "        await asyncio.sleep(1)\n"
@@ -960,12 +1053,19 @@ public final class BotStore {
             + "    application.create_task(_watch_stop(application))\n"
             + "app.post_init = _post_init\n"
             + "print('OK Telegram bot starting (polling)')\n"
-            + "app.run_polling(stop_signals=None, close_loop=False)\n";
+            + "# bootstrap_retries: keep trying to connect on weak data at start.\n"
+            + "# allowed_updates: only ask Telegram for message updates (less\n"
+            + "# traffic/CPU). Add drop_pending_updates=True to skip the spam\n"
+            + "# backlog that piled up while the bot was off.\n"
+            + "app.run_polling(timeout=30, bootstrap_retries=10,\n"
+            + "                allowed_updates=['message'],\n"
+            + "                stop_signals=None, close_loop=False)\n";
 
     private static final String DISCORD = HEADER
             + "# Discord bot (discord.py). Install it first: Pkgs tab > discord.py\n"
             + "# Set BOT_TOKEN in the Env tab (Developer Portal > Bot > Token).\n"
             + "# Enable Message Content Intent in the Developer Portal.\n"
+            + "# discord.py reconnects automatically on network drops.\n"
             + "try:\n"
             + "    import discord\n"
             + "except ImportError:\n"
@@ -975,9 +1075,10 @@ public final class BotStore {
             + "if not TOKEN:\n"
             + "    print('ERROR set BOT_TOKEN in the Env tab first')\n"
             + "    raise SystemExit(1)\n\n"
-            + "intents = discord.Intents.default()\n"
-            + "intents.message_content = True\n"
-            + "client = discord.Client(intents=intents)\n\n"
+            + "# Minimal intents = less gateway traffic to process under spam.\n"
+            + "intents = discord.Intents(guilds=True, guild_messages=True,\n"
+            + "                          dm_messages=True, message_content=True)\n"
+            + "client = discord.Client(intents=intents, max_messages=100)\n\n"
             + "# LeafHost stop watcher: bots run in a worker thread (no OS\n"
             + "# signal handlers), so stop via the LEAFHOST_STOP event.\n"
             + "import asyncio\n"
@@ -996,8 +1097,10 @@ public final class BotStore {
             + "        asyncio.create_task(_watch_stop())\n\n"
             + "@client.event\n"
             + "async def on_message(message):\n"
-            + "    if message.author == client.user:\n"
+            + "    if message.author == client.user or message.author.bot:\n"
             + "        return\n"
+            + "    if cooled_down(message.author.id):\n"
+            + "        return  # spam guard: one answer per user per 0.5s\n"
             + "    print('MSG ' + message.content[:80])\n"
             + "    if message.content.startswith('!hello'):\n"
             + "        await message.channel.send('Hello from LeafHost (local phone hosting).')\n\n"
@@ -1005,8 +1108,7 @@ public final class BotStore {
             + "client.run(TOKEN)\n";
 
     private static final String ECHO = HEADER
-            + "import sqlite3\n"
-            + "db = sqlite3.connect(os.path.join(BOT_DIR, 'data.db'))\n"
+            + "db = open_db()  # WAL + cache tuned, see header\n"
             + "db.execute('CREATE TABLE IF NOT EXISTS counter (id INTEGER PRIMARY KEY, n INTEGER)')\n"
             + "db.commit()\n"
             + "print('OK Echo bot running, local SQLite ready')\n"
@@ -1030,6 +1132,17 @@ public final class BotStore {
             // Stop: poll leafhost.shouldStop() in loops.
             'use strict';
             const sleep = ms => new Promise(r => setTimeout(r, ms));
+            const HYPER = (leafhost.perf || 'hypersonic') === 'hypersonic';
+            // Per-user anti-spam cooldown: one answer per user per 0.5s,
+            // so command spam cannot hammer API rate limits.
+            const _cooldowns = new Map();
+            function cooledDown(userId, ms = 500) {
+              const now = Date.now();
+              if (now - (_cooldowns.get(userId) || 0) < ms) return true;
+              _cooldowns.set(userId, now);
+              if (_cooldowns.size > 10000) _cooldowns.clear();
+              return false;
+            }
             """;
 
     private static final String TELEGRAM_NODE = JS_HEADER + """
@@ -1040,10 +1153,21 @@ public final class BotStore {
             catch (e) { console.error('ERROR telegraf is not installed. Open the Pkgs tab and install telegraf, then start again.'); throw e; }
             const TOKEN = leafhost.env('BOT_TOKEN');
             if (!TOKEN) { console.error('ERROR set BOT_TOKEN in the Env tab first (from @BotFather)'); throw new Error('BOT_TOKEN missing'); }
-            const bot = new Telegraf(TOKEN);
+            // Keep-alive agent with a big socket pool: spam bursts reuse
+            // connections instead of paying a TLS handshake per reply.
+            const https = require('https');
+            const agent = new https.Agent({ keepAlive: true, maxSockets: HYPER ? 32 : 16 });
+            const bot = new Telegraf(TOKEN, { telegram: { agent }, handlerTimeout: 30000 });
+            bot.use((ctx, next) => {
+              if (ctx.from && cooledDown(ctx.from.id)) return; // spam guard
+              return next();
+            });
             bot.start(ctx => ctx.reply('Welcome. This bot runs locally on a phone with LeafHost.'));
             bot.on('text', ctx => { console.log('MSG ' + ctx.message.text.slice(0, 80)); return ctx.reply('Hello from LeafHost. You said: ' + ctx.message.text); });
-            bot.launch().then(() => console.log('OK Telegram bot running (Telegraf polling)'));
+            // allowedUpdates: only message updates (less traffic/CPU).
+            // Add dropPendingUpdates: true to skip an offline spam backlog.
+            bot.launch({ allowedUpdates: ['message'] })
+              .then(() => console.log('OK Telegram bot running (Telegraf polling)'));
             """;
 
     private static final String DISCORD_NODE = JS_HEADER + """
@@ -1055,10 +1179,17 @@ public final class BotStore {
             catch (e) { console.error('ERROR discord.js is not installed. Open the Pkgs tab and install discord.js, then start again.'); throw e; }
             const TOKEN = leafhost.env('BOT_TOKEN');
             if (!TOKEN) { console.error('ERROR set BOT_TOKEN in the Env tab first'); throw new Error('BOT_TOKEN missing'); }
-            const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent] });
+            // Minimal intents + message cache sweeper = less RAM/CPU
+            // spent on gateway spam. discord.js queues REST calls itself
+            // to respect Discord rate limits.
+            const client = new Client({
+              intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages,
+                        GatewayIntentBits.DirectMessages, GatewayIntentBits.MessageContent],
+              sweepers: { messages: { interval: 300, lifetime: 300 } },
+            });
             client.once('ready', () => console.log('OK Discord connected as ' + client.user.tag));
             client.on('messageCreate', msg => {
-              if (msg.author.bot) return;
+              if (msg.author.bot || cooledDown(msg.author.id)) return;
               console.log('MSG ' + msg.content.slice(0, 80));
               if (msg.content.startsWith('!hello')) msg.reply('Hello from LeafHost (local phone hosting).');
             });
@@ -1075,7 +1206,7 @@ public final class BotStore {
             (async () => {
               while (!leafhost.shouldStop()) {
                 n++;
-                fs.writeFileSync(file, JSON.stringify({ n }));
+                fs.writeFile(file, JSON.stringify({ n }), () => {}); // async: never blocks the loop
                 console.log('INFO tick ' + n);
                 await sleep(5000);
               }
@@ -1097,10 +1228,21 @@ public final class BotStore {
             catch (e) { console.error('ERROR telegraf is not installed. Open the Pkgs tab and install telegraf, then start again.'); throw e; }
             const TOKEN: string = leafhost.env('BOT_TOKEN');
             if (!TOKEN) { console.error('ERROR set BOT_TOKEN in the Env tab first'); throw new Error('BOT_TOKEN missing'); }
-            const bot: any = new Telegraf(TOKEN);
+            const _cd: Map<any, number> = new Map();
+            const cooledDown = (id: any): boolean => {
+              const now: number = Date.now();
+              if (now - (_cd.get(id) || 0) < 500) return true;
+              _cd.set(id, now);
+              if (_cd.size > 10000) _cd.clear();
+              return false;
+            };
+            const https: any = require('https');
+            const agent: any = new https.Agent({ keepAlive: true, maxSockets: 32 });
+            const bot: any = new Telegraf(TOKEN, { telegram: { agent }, handlerTimeout: 30000 });
+            bot.use((ctx: any, next: any) => (ctx.from && cooledDown(ctx.from.id)) ? undefined : next());
             bot.start((ctx: any) => ctx.reply('Welcome. This bot runs locally on a phone with LeafHost.'));
             bot.on('text', (ctx: any) => { console.log('MSG ' + String(ctx.message.text).slice(0, 80)); return ctx.reply('Hello from LeafHost TypeScript. You said: ' + ctx.message.text); });
-            bot.launch().then(() => console.log('OK Telegram TypeScript bot running'));
+            bot.launch({ allowedUpdates: ['message'] }).then(() => console.log('OK Telegram TypeScript bot running'));
             """;
 
     private static final String DISCORD_TS = """
@@ -1113,10 +1255,22 @@ public final class BotStore {
             catch (e) { console.error('ERROR discord.js is not installed. Open the Pkgs tab and install discord.js, then start again.'); throw e; }
             const TOKEN: string = leafhost.env('BOT_TOKEN');
             if (!TOKEN) { console.error('ERROR set BOT_TOKEN in the Env tab first'); throw new Error('BOT_TOKEN missing'); }
-            const client: any = new discord.Client({ intents: [discord.GatewayIntentBits.Guilds, discord.GatewayIntentBits.GuildMessages, discord.GatewayIntentBits.MessageContent] });
+            const _cd: Map<any, number> = new Map();
+            const cooledDown = (id: any): boolean => {
+              const now: number = Date.now();
+              if (now - (_cd.get(id) || 0) < 500) return true;
+              _cd.set(id, now);
+              if (_cd.size > 10000) _cd.clear();
+              return false;
+            };
+            const client: any = new discord.Client({
+              intents: [discord.GatewayIntentBits.Guilds, discord.GatewayIntentBits.GuildMessages,
+                        discord.GatewayIntentBits.DirectMessages, discord.GatewayIntentBits.MessageContent],
+              sweepers: { messages: { interval: 300, lifetime: 300 } },
+            });
             client.once('ready', () => console.log('OK Discord TypeScript connected as ' + client.user.tag));
             client.on('messageCreate', (msg: any) => {
-              if (msg.author.bot) return;
+              if (msg.author.bot || cooledDown(msg.author.id)) return;
               console.log('MSG ' + String(msg.content).slice(0, 80));
               if (String(msg.content).startsWith('!hello')) msg.reply('Hello from LeafHost TypeScript.');
             });

@@ -1,3 +1,42 @@
+# LeafHost V0.4.4 (BETA)
+
+- Hypersonic performance: bots keep working under command spam because
+  they run on your own phone's CPU/RAM. Telegram Python template now
+  handles updates concurrently (128 in parallel, 32-connection pool),
+  Telegraf uses a keep-alive agent, Discord templates use minimal
+  intents, and every template has a per-user 0.5s anti-spam cooldown
+  plus (Telegram) an outgoing rate gate under Telegram's roughly
+  30 messages/second bot limit, so spam queues instead of earning a
+  flood-wait ban. Note: existing bots keep their current main file -
+  recreate the bot or copy the new template code to get this.
+- Spam-proof logs: identical lines coalesce into a repeat count (xN),
+  unique-line floods are sampled per bot with a summary (ERROR lines
+  never sampled away), log files are written buffered/async with
+  rotation, Live Logs re-renders at most about 4x/second and only when
+  changed, and the old flood guard no longer stops a bot for logging.
+- Runtime tuning: Python batched log bridge + thread-switch/GC tuning,
+  Node heap sized to phone RAM (clamped), larger libuv thread pool,
+  batched/coalescing Node supervisor logs, SQLite WAL/cache helper in
+  templates.
+- Settings > Performance: Hypersonic (default) / Balanced toggle
+  (LEAFHOST_PERF for bots). Home shows performance mode, CPU cores,
+  LeafHost RAM and thermal state with hot/low-battery warnings.
+  Honest limits: device CPU/RAM/heat/internet and Telegram/Discord API
+  rate limits still apply.
+
+# LeafHost V0.4.3 (BETA)
+
+- Telegram Python template is resilient on weak mobile data: 30s
+  connect/read/write/pool timeouts (polling read timeout 60s for the
+  30s long-poll), bootstrap_retries=10 at start, replies retry once
+  after a network timeout, and a concise error handler replaces the
+  full traceback flood for TimedOut/NetworkError. Note: existing bots
+  keep their current main.py - recreate the bot or copy the new
+  template code to get this.
+- Fixed false "requirements.txt found but not installed yet" warning
+  on every start when all requirements are already bundled in the APK
+  (e.g. python-telegram-bot) or installed for the bot.
+
 # LeafHost V0.4.2 (BETA)
 
 - Telegram Python bots no longer crash with "set_wakeup_fd only works in

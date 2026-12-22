@@ -7,6 +7,7 @@ thread until it returns or the app process is restarted (Force Restart
 Engine in Settings restarts the app process).
 """
 
+import gc
 import json
 import os
 import signal
@@ -42,6 +43,8 @@ class _LogRouter:
             return len(text)
         bot_id, callback = target
         buf = self._buffers.get(ident, "") + text
+        if len(buf) > 65536 and "\n" not in buf:
+            buf = buf[-8192:]  # one endless line cannot eat RAM
         while "\n" in buf:
             line, buf = buf.split("\n", 1)
             if line.strip():
@@ -131,11 +134,58 @@ def _install_signal_guards():
         pass
 
 
+# Batched log bridge: print-spam must not make one Chaquopy/Java call
+# per line. Lines queue up and a flusher thread delivers them in
+# batches (every 50ms or 100 lines; ERROR flushes immediately).
+# Identical consecutive lines coalesce into a repeat count here too;
+# LogStore on the Java side coalesces/samples again as a second guard.
+import collections as _collections
+
+_log_queue = _collections.deque()
+_log_queue_lock = threading.Lock()
+_log_flusher_started = False
+_LOG_QUEUE_CAP = 10000
+
+
+def _flush_logs():
+    while True:
+        # Accumulate briefly so identical spam coalesces into one (xN)
+        # line instead of many small batches.
+        threading.Event().wait(0.05)
+        batch = []
+        with _log_queue_lock:
+            while _log_queue and len(batch) < 5000:
+                batch.append(_log_queue.popleft())
+        for callback, bot_id, level, message, count in batch:
+            try:
+                if count > 1:
+                    message = message + "  (x" + str(count) + ")"
+                callback.onLog(bot_id, level, message)
+            except Exception:
+                pass
+        # Backlog drains back-to-back after the accumulate window.
+
+
 def _emit(callback, bot_id, level, message):
-    try:
-        callback.onLog(bot_id, level, str(message))
-    except Exception:
-        pass
+    global _log_flusher_started
+    message = str(message)
+    if len(message) > 2000:
+        message = message[:2000] + "..."
+    with _log_queue_lock:
+        if not _log_flusher_started:
+            _log_flusher_started = True
+            t = threading.Thread(target=_flush_logs,
+                                 name="leafhost-log-flush", daemon=True)
+            t.start()
+        # Coalesce identical consecutive lines from the same bot.
+        if _log_queue:
+            last = _log_queue[-1]
+            if last[1] == bot_id and last[2] == level and last[3] == message:
+                last[4] += 1  # coalesced; delivered once with (xN)
+                return
+        if len(_log_queue) >= _LOG_QUEUE_CAP and level != "ERROR":
+            return  # sampled under extreme flood; bot keeps running
+        _log_queue.append([callback, bot_id, level, message, 1])
 
 
 def _install_router():
@@ -165,6 +215,32 @@ def stop_bot(bot_id):
         entry["stop"].set()
         return True
     return False
+
+
+_perf_tuned = False
+
+
+def _apply_perf_tuning(mode):
+    """Interpreter tuning for spam-heavy bots on a phone CPU.
+
+    Hypersonic: shorter thread-switch interval so many bot threads and
+    asyncio handlers interleave smoothly, and lazier GC thresholds so
+    message bursts are not paused by constant gen0 collections.
+    Applied once; the interpreter is shared by every Python bot.
+    """
+    global _perf_tuned
+    if _perf_tuned:
+        return
+    _perf_tuned = True
+    try:
+        if mode == "hypersonic":
+            sys.setswitchinterval(0.001)
+            gc.set_threshold(2000, 20, 20)
+        else:
+            sys.setswitchinterval(0.005)
+            gc.set_threshold(700, 10, 10)
+    except Exception:
+        pass
 
 
 def start_bot(bot_id, folder, env_json, callback, entry="main.py"):
@@ -202,6 +278,7 @@ def _run(bot_id, folder, env_json, callback, stop_event, entry="main.py"):
         # convenience for libraries that read it directly.
         for key, value in env.items():
             os.environ[str(key)] = str(value)
+        _apply_perf_tuning(env.get("LEAFHOST_PERF", "hypersonic"))
         os.environ["LEAFHOST_BOT_DIR"] = folder
         # pip-installed packages for this bot (Packages tab), then the
         # bot folder itself first so local modules win.

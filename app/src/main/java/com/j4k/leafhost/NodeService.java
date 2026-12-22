@@ -4,6 +4,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.ActivityManager;
 import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
@@ -12,6 +13,7 @@ import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.os.Process;
+import android.system.Os;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -89,8 +91,34 @@ public class NodeService extends Service {
                 File runtime = extractRuntime();
                 NodeBridge.load();
                 String supervisor = new File(runtime, "supervisor.js").getAbsolutePath();
+                boolean hyper = Perf.hyper(this);
+                // Size the V8 heap to the phone: a quarter of total RAM,
+                // clamped so a spammy bot cannot OOM the whole device.
+                long totalMb = 2048;
+                ActivityManager am = getSystemService(ActivityManager.class);
+                if (am != null) {
+                    ActivityManager.MemoryInfo mi =
+                            new ActivityManager.MemoryInfo();
+                    am.getMemoryInfo(mi);
+                    if (mi.totalMem > 0) totalMb = mi.totalMem / (1024 * 1024);
+                }
+                long heapMb = Math.max(128, Math.min(hyper ? 768 : 384,
+                        totalMb / 4));
+                try {
+                    Os.setenv("UV_THREADPOOL_SIZE",
+                            String.valueOf(hyper
+                                    ? Math.min(16, Perf.cpuCores() * 2) : 4),
+                            true);
+                    Os.setenv("LEAFHOST_PERF", Perf.mode(this), true);
+                } catch (Exception ignored) {}
+                try {
+                    Process.setThreadPriority(hyper
+                            ? Process.THREAD_PRIORITY_FOREGROUND
+                            : Process.THREAD_PRIORITY_DEFAULT);
+                } catch (Exception ignored) {}
                 int code = NodeBridge.startNodeWithArguments(new String[]{
-                        "node", supervisor, getFilesDir().getAbsolutePath()});
+                        "node", "--max-old-space-size=" + heapMb,
+                        supervisor, getFilesDir().getAbsolutePath()});
                 appendLog("leafhost", code == 0 ? "INFO" : "ERROR",
                         "Node engine exited with code " + code);
             } catch (Throwable t) {
@@ -105,11 +133,11 @@ public class NodeService extends Service {
 
     private File extractRuntime() throws Exception {
         File runtime = new File(getFilesDir(), "node-runtime");
-        File marker = new File(runtime, ".version-0.2.0");
+        File marker = new File(runtime, ".version-18");
         if (!marker.exists()) {
             copyAssetDir(getAssets(), "node", runtime);
             FileWriter w = new FileWriter(marker);
-            w.write("0.2.0");
+            w.write("18");
             w.close();
         }
         return runtime;

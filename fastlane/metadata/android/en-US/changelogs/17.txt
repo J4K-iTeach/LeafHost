@@ -1,0 +1,1 @@
+V0.4.3: Telegram template survives weak mobile data - 30s network timeouts (60s polling read), connection retries at start, replies retry once after a timeout, and one concise warning line instead of traceback floods. Fixed false requirements.txt not-installed warning when packages are already bundled.

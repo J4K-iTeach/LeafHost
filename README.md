@@ -9,7 +9,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Android-8%2B%20(API%2026)-green" alt="Android 8+ (API 26)">
   <img src="https://img.shields.io/badge/ABI-arm64--v8a-lightgrey" alt="arm64-v8a only">
-  <img src="https://img.shields.io/badge/version-0.4.2%20BETA-orange" alt="Version 0.4.2 BETA">
+  <img src="https://img.shields.io/badge/version-0.4.4%20BETA-orange" alt="Version 0.4.4 BETA">
 </p>
 
 <p align="center"><strong>Run Telegram and Discord bots on your own phone — no cloud hosting bill, no login.</strong></p>
@@ -21,7 +21,7 @@ install packages in-app, press **Start**, and watch live logs — all on the
 phone in your hand.
 
 > [!WARNING]
-> **BETA — V0.4.2**
+> **BETA — V0.4.4**
 >
 > - LeafHost is in beta. Expect rough edges and please report bugs with your
 >   device model, Android version and the bot's log output.
@@ -59,6 +59,37 @@ them, use Force Stop, the phone is switched off or out of battery, or there
 is no internet. If your bot must answer while your phone is off, use cloud
 hosting.
 
+### Hypersonic performance — spam-proof local hosting
+
+Bots run on your own device, so LeafHost uses its CPU/RAM directly and is
+built to keep working when users spam commands:
+
+- **Concurrent handling:** the Telegram Python template processes up to
+  128 updates in parallel (`concurrent_updates`) with a 32-connection
+  keep-alive pool; Telegraf templates use a keep-alive agent with the same
+  pool size; Discord templates use minimal gateway intents.
+- **Per-user anti-spam cooldown** (one answer per user per 0.5s) plus an
+  outgoing rate gate in the Telegram template, so a spam burst cannot
+  hammer the Telegram/Discord APIs into a flood-wait ban.
+- **Spam-proof logs:** identical lines coalesce into a repeat count
+  (`message (x1000)`), unique-line floods are sampled per bot with a
+  summary line, ERROR lines are never sampled away, file writes are
+  buffered and asynchronous, and the Live Logs UI re-renders at most
+  about 4 times per second. A bot printing in a tight loop no longer
+  freezes the app, fills storage, or gets stopped by a flood guard.
+- **Tuned runtimes:** Python thread-switch/GC tuning and batched log
+  bridging, Node heap sized to your phone's RAM with a larger libuv
+  thread pool, SQLite WAL + cache tuning in templates.
+- **Settings > Performance:** Hypersonic (default) or Balanced
+  (less battery/heat). Home shows CPU cores, LeafHost RAM use and
+  thermal state, with a warning when the phone is hot or nearly flat.
+
+Honest limits still apply: your phone's CPU, RAM, battery, heat and
+internet connection are the ceiling, and Telegram (about 30
+messages/second per bot) and Discord enforce their own API rate limits
+no matter where the bot runs. LeafHost queues and cools down under those
+limits instead of crashing or getting banned.
+
 ## Features
 
 | Area | What you get |
@@ -71,7 +102,8 @@ hosting.
 | Env editor | `KEY=VALUE` secrets editor in app-private storage; values are masked in logs |
 | Live logs | Per-bot and All views, timestamps, coloured INFO/OK/MSG/DB/WARN/ERROR levels, auto-scroll, pause, search, copy, share, clear, capped buffer with file rotation |
 | Local database | Per-bot SQLite database (`data.db`), table list with row counts, read-only SELECT console, **import** `.db` / `.sqlite` / `.sqlite3` (header + integrity validated, preview, auto-backup of previous, last 3 kept, restore) or `.sql` dump (one transaction), keep extra databases under their own name or in `data/`, export `<bot>-data.db` (WAL checkpointed) |
-| Runtime stability | Foreground service, cooperative stop, crash capture, auto-restart with backoff, scheduled restart, log-flood resource guard, 24/7 desired-state resume (swipe-close, update, reboot), watchdog, keep-awake and auto-start on by default, force-restart engine |
+| Performance | Hypersonic/Balanced mode, concurrent update handling, per-user anti-spam cooldowns, rate gate under Telegram/Discord API limits, spam-proof coalescing logs, RAM-sized Node heap, thermal/battery governor on Home |
+| Runtime stability | Foreground service, cooperative stop, crash capture, auto-restart with backoff, scheduled restart, spam-proof log guard, 24/7 desired-state resume (swipe-close, update, reboot), watchdog, keep-awake and auto-start on by default, force-restart engine |
 | Backup | Auto/manual backup of bot code and manifests to a folder you choose (Storage Access Framework, persisted permission). The backup **survives uninstall** and restore is offered on reinstall. Env secrets are excluded by default, and a factory reset wipes the backup folder too |
 | Permissions onboarding | Guided setup for notifications, battery **unrestricted**, foreground service, backup folder and boot auto-start, each with live status and an Allow action |
 | No login | No account, no password. A copyable LeafHost ID (device identity) lives in Settings |

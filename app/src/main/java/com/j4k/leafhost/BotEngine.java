@@ -58,8 +58,9 @@ public final class BotEngine {
                     break;
                 }
             }
+            // Spam-proofing lives in LogStore (coalescing + sampling);
+            // the bot itself is never stopped for logging a lot.
             LogStore.add(botId, lvl, msg);
-            floodCheck(botId);
         }
 
         public void onExit(String botId, String error) {
@@ -98,27 +99,6 @@ public final class BotEngine {
     }
 
     private static final Callback CALLBACK = new Callback();
-
-    // Resource guard: a bot flooding >600 log lines/minute is stopped so it
-    // cannot drain battery/storage or bury real logs.
-    private static final Map<String, long[]> FLOOD = new ConcurrentHashMap<>();
-    public static void floodCheck(String botId) {
-        if (botId == null || "leafhost".equals(botId) || appCtx == null) return;
-        long now = System.currentTimeMillis();
-        long[] w = FLOOD.get(botId);
-        if (w == null || now - w[0] > 60000) {
-            FLOOD.put(botId, new long[]{now, 1});
-            return;
-        }
-        if (++w[1] == 601) {
-            LogStore.add(botId, "ERROR",
-                    "Log flood guard: bot stopped (>600 log lines/minute). "
-                    + "Fix the loop, then start it again.");
-            ActivityLog.record(appCtx, "bot_flood_stopped", botId, "");
-            BotStore.Bot bot = BotStore.get(appCtx, botId);
-            if (bot != null) MAIN.post(() -> stop(appCtx, bot));
-        }
-    }
 
     // ---- 24/7 desired state ----------------------------------------------
     // Bots the user started stay "desired running" across process kill,
@@ -222,6 +202,7 @@ public final class BotEngine {
         new Thread(() -> {
             File logFile = new File(appCtx.getFilesDir(), "node-logs.log");
             long offset = Ui.prefs(appCtx).getLong("node_log_offset", 0);
+            long lastOffsetSave = 0;
             while (true) {
                 try {
                     if (logFile.exists()) {
@@ -230,17 +211,25 @@ public final class BotEngine {
                             RandomAccessFile raf = new RandomAccessFile(logFile, "r");
                             raf.seek(offset);
                             String line;
-                            while ((line = raf.readLine()) != null) {
+                            int lines = 0;
+                            while (lines < 4000
+                                    && (line = raf.readLine()) != null) {
+                                lines++;
                                 String[] parts = line.split("\t", 3);
                                 if (parts.length == 3) LogStore.add(parts[0], parts[1], parts[2]);
                             }
                             offset = raf.getFilePointer();
                             raf.close();
-                            Ui.prefs(appCtx).edit().putLong("node_log_offset", offset).apply();
+                            long nowMs = System.currentTimeMillis();
+                            if (nowMs - lastOffsetSave > 5000) {
+                                lastOffsetSave = nowMs;
+                                Ui.prefs(appCtx).edit()
+                                        .putLong("node_log_offset", offset).apply();
+                            }
                             refreshNodeStates();
                         }
                     }
-                    Thread.sleep(700);
+                    Thread.sleep(250);
                 } catch (Exception e) {
                     try { Thread.sleep(2000); } catch (Exception ignored) {}
                 }
@@ -264,6 +253,7 @@ public final class BotEngine {
         try {
             JSONObject j = new JSONObject();
             j.put("bots", new org.json.JSONArray(ids));
+            j.put("perf", Perf.mode(appCtx));
             BotStore.writeText(nodeDesiredFile(), j.toString());
         } catch (Exception ignored) {}
     }
@@ -412,8 +402,10 @@ public final class BotEngine {
         new Thread(() -> {
             try {
                 PyObject runner = Python.getInstance().getModule("runner");
+                JSONObject env = new JSONObject(BotStore.envJson(bot));
+                env.put("LEAFHOST_PERF", Perf.mode(appCtx));
                 boolean started = runner.callAttr("start_bot", bot.id,
-                        bot.dir.getAbsolutePath(), BotStore.envJson(bot), CALLBACK,
+                        bot.dir.getAbsolutePath(), env.toString(), CALLBACK,
                         bot.entry == null ? "main.py" : bot.entry)
                         .toBoolean();
                 if (started) {
@@ -430,7 +422,11 @@ public final class BotEngine {
                 LogStore.add(bot.id, "ERROR", "Engine failed to start bot: " + t);
             }
             updateService();
-        }, "leafhost-start").start();
+        }, "leafhost-start");
+        // Bot start path is user-visible latency; keep it foreground-ish.
+        startThread.setPriority(Perf.hyper(appCtx)
+                ? Thread.MAX_PRIORITY - 2 : Thread.NORM_PRIORITY);
+        startThread.start();
     }
 
     public static void stop(Context c, BotStore.Bot bot) {
