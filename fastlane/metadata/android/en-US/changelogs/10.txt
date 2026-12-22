@@ -1,0 +1,1 @@
+Actual icons: Telegram and Discord brand marks and real Python, JavaScript, TypeScript, Java, PHP and Go logos in the create wizard, bot list and Pkgs tab.

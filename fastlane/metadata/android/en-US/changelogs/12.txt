@@ -1,0 +1,1 @@
+Database import: .db/.sqlite/.sqlite3 validated with preview, auto-backup (last 3) and restore, .sql dump import, keep extra databases by name or in data/, zip projects detect their database, export as <bot>-data.db.

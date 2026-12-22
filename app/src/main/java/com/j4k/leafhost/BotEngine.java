@@ -413,7 +413,8 @@ public final class BotEngine {
             try {
                 PyObject runner = Python.getInstance().getModule("runner");
                 boolean started = runner.callAttr("start_bot", bot.id,
-                        bot.dir.getAbsolutePath(), BotStore.envJson(bot), CALLBACK)
+                        bot.dir.getAbsolutePath(), BotStore.envJson(bot), CALLBACK,
+                        bot.entry == null ? "main.py" : bot.entry)
                         .toBoolean();
                 if (started) {
                     st.running = true;

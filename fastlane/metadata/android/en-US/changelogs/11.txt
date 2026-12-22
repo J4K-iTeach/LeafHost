@@ -1,0 +1,1 @@
+Structured .zip projects: import a full bot folder tree with entry detection (main.py, bot.py, src/index.js, package.json, Procfile), import summary, selectable entry file, file-manager tree with create/rename/delete/edit/upload, and structure-preserving .zip export. Wizard bots now start with handlers, utils and data folders.

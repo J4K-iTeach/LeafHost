@@ -5,11 +5,12 @@ import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.Path;
+import android.graphics.LinearGradient;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
-import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 
@@ -67,44 +68,37 @@ public final class Ui {
         return g;
     }
 
-    /** Draw the Telegram plane / Discord mark in white inside a box. */
-    static void drawPlatformMark(Canvas canvas, Paint p, String platform,
-                                 float x, float y, float s) {
-        p.setStyle(Paint.Style.FILL);
-        if ("Telegram".equals(platform)) {
-            p.setColor(Color.WHITE);
-            Path plane = new Path();
-            plane.moveTo(x + s * 0.08f, y + s * 0.52f);
-            plane.lineTo(x + s * 0.94f, y + s * 0.10f);
-            plane.lineTo(x + s * 0.66f, y + s * 0.92f);
-            plane.lineTo(x + s * 0.46f, y + s * 0.66f);
-            plane.lineTo(x + s * 0.24f, y + s * 0.80f);
-            plane.lineTo(x + s * 0.30f, y + s * 0.58f);
-            plane.close();
-            canvas.drawPath(plane, p);
-        } else if ("Discord".equals(platform)) {
-            // Clean approximation of the Discord controller/face mark.
-            p.setColor(Color.WHITE);
-            Path head = new Path();
-            head.moveTo(x + s * 0.20f, y + s * 0.30f);
-            head.cubicTo(x + s * 0.30f, y + s * 0.16f, x + s * 0.42f, y + s * 0.14f,
-                    x + s * 0.50f, y + s * 0.20f);
-            head.cubicTo(x + s * 0.58f, y + s * 0.14f, x + s * 0.70f, y + s * 0.16f,
-                    x + s * 0.80f, y + s * 0.30f);
-            head.cubicTo(x + s * 0.92f, y + s * 0.52f, x + s * 0.90f, y + s * 0.74f,
-                    x + s * 0.82f, y + s * 0.88f);
-            head.cubicTo(x + s * 0.72f, y + s * 0.94f, x + s * 0.62f, y + s * 0.92f,
-                    x + s * 0.58f, y + s * 0.84f);
-            head.lineTo(x + s * 0.42f, y + s * 0.84f);
-            head.cubicTo(x + s * 0.38f, y + s * 0.92f, x + s * 0.28f, y + s * 0.94f,
-                    x + s * 0.18f, y + s * 0.88f);
-            head.cubicTo(x + s * 0.10f, y + s * 0.74f, x + s * 0.08f, y + s * 0.52f,
-                    x + s * 0.20f, y + s * 0.30f);
-            head.close();
-            canvas.drawPath(head, p);
-            p.setColor(0xFF5865F2);
-            canvas.drawCircle(x + s * 0.36f, y + s * 0.55f, s * 0.075f, p);
-            canvas.drawCircle(x + s * 0.64f, y + s * 0.55f, s * 0.075f, p);
+    /**
+     * Exact brand glyphs from Simple Icons (CC0), stored as vector
+     * drawables res/drawable/ic_brand_*.xml. Source:
+     * https://cdn.simpleicons.org/{telegram,discord,python,javascript,
+     * typescript,php,go,openjdk}. Trademarks belong to their owners;
+     * nominative use in pickers/badges only.
+     */
+    static void drawBrand(Context c, Canvas canvas, int resId,
+                          float x, float y, float s) {
+        Drawable d = c.getDrawable(resId);
+        if (d == null) return;
+        d = d.mutate();
+        d.setBounds(Math.round(x), Math.round(y),
+                Math.round(x + s), Math.round(y + s));
+        d.draw(canvas);
+    }
+
+    static int platformBrandRes(String platform) {
+        if ("Telegram".equals(platform)) return R.drawable.ic_brand_telegram;
+        if ("Discord".equals(platform)) return R.drawable.ic_brand_discord;
+        return 0;
+    }
+
+    static int languageBrandRes(String language) {
+        switch (language == null ? "python" : language) {
+            case "node": return R.drawable.ic_brand_javascript;
+            case "typescript": return R.drawable.ic_brand_typescript;
+            case "java": return R.drawable.ic_brand_java;
+            case "php": return R.drawable.ic_brand_php;
+            case "go": return R.drawable.ic_brand_go;
+            default: return R.drawable.ic_brand_python;
         }
     }
 
@@ -121,13 +115,16 @@ public final class Ui {
             float x = (w - s) / 2f, y = (h - s) / 2f;
             p.setStyle(Paint.Style.FILL);
             if ("Telegram".equals(platform)) {
-                p.setColor(0xFF229ED9);
+                // Exact Simple Icons Telegram; white disc behind makes
+                // the transparent plane cutout read white.
+                p.setColor(Color.WHITE);
                 canvas.drawCircle(w / 2f, h / 2f, s / 2f, p);
-                drawPlatformMark(canvas, p, platform, x + s * 0.16f, y + s * 0.18f, s * 0.68f);
+                drawBrand(getContext(), canvas, R.drawable.ic_brand_telegram, x, y, s);
             } else if ("Discord".equals(platform)) {
                 p.setColor(0xFF5865F2);
                 canvas.drawRoundRect(new RectF(x, y, x + s, y + s), s * 0.28f, s * 0.28f, p);
-                drawPlatformMark(canvas, p, platform, x + s * 0.13f, y + s * 0.15f, s * 0.74f);
+                drawBrand(getContext(), canvas, R.drawable.ic_brand_discord,
+                        x + s * 0.10f, y + s * 0.10f, s * 0.80f);
             } else if ("Import".equals(platform)) {
                 p.setColor(accentSoft(getContext()));
                 canvas.drawRoundRect(new RectF(x, y, x + s, y + s), s * 0.28f, s * 0.28f, p);
@@ -168,42 +165,63 @@ public final class Ui {
         }
     }
 
-    /** Language badge icon (PY / JS / TS / Java / PHP / GO). */
+    /**
+     * Actual language logo, drawn brand-accurately (nominative use):
+     * Python two snakes, JS/TS letter squares, Java cup, PHP oval, Go.
+     */
     public static class LanguageIconView extends View {
         private final String language;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         public LanguageIconView(Context c, String language) {
             super(c); this.language = language == null ? "python" : language;
         }
+        private void container(Canvas canvas, float x, float y, float s, int fill) {
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(null);
+            p.setColor(fill);
+            canvas.drawRoundRect(new RectF(x, y, x + s, y + s), s * 0.22f, s * 0.22f, p);
+        }
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             float w = getWidth(), h = getHeight(), s = Math.min(w, h);
             float x = (w - s) / 2f, y = (h - s) / 2f;
-            String label; int fill; int fg = Color.WHITE;
+            // Exact Simple Icons glyphs; container only where the glyph
+            // itself has no background (Python/Go/Java/PHP).
             switch (language) {
-                case "node": label = "JS"; fill = 0xFFF7DF1E; fg = 0xFF111827; break;
-                case "typescript": label = "TS"; fill = 0xFF3178C6; break;
-                case "java": label = "Java"; fill = 0xFFED8B00; break;
-                case "php": label = "PHP"; fill = 0xFF777BB4; break;
-                case "go": label = "GO"; fill = 0xFF00ADD8; break;
-                default: label = "PY"; fill = 0xFF3776AB; break;
+                case "node": // exact JS glyph; black behind = black JS
+                    container(canvas, x, y, s, 0xFF000000);
+                    drawBrand(getContext(), canvas,
+                            R.drawable.ic_brand_javascript, x, y, s);
+                    break;
+                case "typescript": // exact TS glyph; white behind = white TS
+                    container(canvas, x, y, s, Color.WHITE);
+                    drawBrand(getContext(), canvas,
+                            R.drawable.ic_brand_typescript, x, y, s);
+                    break;
+                case "java": // exact OpenJDK glyph, Java orange
+                    container(canvas, x, y, s, 0xFFF8FAFC);
+                    drawBrand(getContext(), canvas, R.drawable.ic_brand_java,
+                            x + s * 0.08f, y + s * 0.08f, s * 0.84f);
+                    break;
+                case "php": // exact PHP glyph; white oval behind = white php
+                    container(canvas, x, y, s, 0xFF111827);
+                    p.setColor(Color.WHITE);
+                    canvas.drawOval(new RectF(x + s * 0.04f, y + s * 0.25f,
+                            x + s * 0.96f, y + s * 0.75f), p);
+                    drawBrand(getContext(), canvas, R.drawable.ic_brand_php,
+                            x + s * 0.04f, y + s * 0.04f, s * 0.92f);
+                    break;
+                case "go": // exact Go glyph
+                    container(canvas, x, y, s, 0xFFF0FBFE);
+                    drawBrand(getContext(), canvas, R.drawable.ic_brand_go,
+                            x + s * 0.06f, y + s * 0.06f, s * 0.88f);
+                    break;
+                default: // exact Python snake glyph, brand blue
+                    container(canvas, x, y, s, 0xFFF8FAFC);
+                    drawBrand(getContext(), canvas, R.drawable.ic_brand_python,
+                            x + s * 0.08f, y + s * 0.08f, s * 0.84f);
+                    break;
             }
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(fill);
-            canvas.drawRoundRect(new RectF(x, y, x + s, y + s), s * 0.26f, s * 0.26f, p);
-            if ("python".equals(language)) { // yellow accent corner
-                p.setColor(0xFFFFD343);
-                canvas.drawRoundRect(new RectF(x + s * 0.52f, y + s * 0.52f, x + s, y + s),
-                        s * 0.26f, s * 0.26f, p);
-                p.setColor(fill);
-                canvas.drawRect(x + s * 0.52f, y + s * 0.52f, x + s * 0.80f, y + s * 0.80f, p);
-            }
-            p.setColor(fg);
-            p.setTypeface(Typeface.DEFAULT_BOLD);
-            p.setTextAlign(Paint.Align.CENTER);
-            p.setTextSize(s * (label.length() > 2 ? 0.30f : 0.40f));
-            Paint.FontMetrics fm = p.getFontMetrics();
-            canvas.drawText(label, w / 2f, h / 2f - (fm.ascent + fm.descent) / 2f, p);
         }
     }
 
@@ -251,20 +269,15 @@ public final class Ui {
                 float bx = s * 0.20f, by = h - s * 0.20f, br = s * 0.19f;
                 p.setColor(Color.WHITE);
                 canvas.drawCircle(bx, by, br, p);
-                p.setColor(platformColor(platform));
-                canvas.drawCircle(bx, by, br * 0.86f, p);
-                drawPlatformMark(canvas, p, platform,
-                        bx - br * 0.62f, by - br * 0.62f, br * 1.24f);
-            }
-            // platform corner badge (Telegram plane / Discord mark)
-            if ("Telegram".equals(platform) || "Discord".equals(platform)) {
-                float bx = s * 0.20f, by = h - s * 0.20f, br = s * 0.19f;
-                p.setColor(Color.WHITE);
-                canvas.drawCircle(bx, by, br, p);
-                p.setColor(platformColor(platform));
-                canvas.drawCircle(bx, by, br * 0.86f, p);
-                drawPlatformMark(canvas, p, platform,
-                        bx - br * 0.62f, by - br * 0.62f, br * 1.24f);
+                if ("Discord".equals(platform)) {
+                    p.setColor(platformColor(platform));
+                    canvas.drawCircle(bx, by, br * 0.86f, p);
+                    drawBrand(getContext(), canvas, R.drawable.ic_brand_discord,
+                            bx - br * 0.62f, by - br * 0.62f, br * 1.24f);
+                } else {
+                    drawBrand(getContext(), canvas, R.drawable.ic_brand_telegram,
+                            bx - br * 0.86f, by - br * 0.86f, br * 1.72f);
+                }
             }
             // status dot
             p.setColor(running ? 0xFF34D399 : 0xFF9CA3AF);

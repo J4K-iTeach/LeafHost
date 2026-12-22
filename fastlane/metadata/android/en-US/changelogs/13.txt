@@ -1,0 +1,1 @@
+pip install fixes: Pyrogram/Telethon/discord.py install correctly, bundled packages are no longer reinstalled, pure-Python source packages supported, clear native-package errors with Retry, and reliable package imports.

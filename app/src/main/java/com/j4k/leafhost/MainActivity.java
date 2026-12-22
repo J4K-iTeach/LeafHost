@@ -51,6 +51,7 @@ import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
@@ -58,7 +59,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * LeafHost V0.3.5 - local bot hosting on this phone. Platform safety
+ * LeafHost V0.3.9 - local bot hosting on this phone. Platform safety
  * review is handled by LeafHost moderators, as disclosed in the Privacy Policy.
  * Programmatic native Views, compact dark-emerald UI matching the preview:
  * Home / Bots / Logs / Database / Settings, real bot avatars, live logs.
@@ -66,7 +67,8 @@ import java.util.Locale;
 public class MainActivity extends Activity {
 
     private static final int TAB_HOME = 0, TAB_BOTS = 1, TAB_LOGS = 2, TAB_DB = 3, TAB_SETTINGS = 4;
-    private static final int REQ_IMPORT = 41, REQ_EXPORT_ZIP = 42, REQ_EXPORT_DB = 43, REQ_NOTIF = 44, REQ_BACKUP_TREE = 45;
+    private static final int REQ_IMPORT = 41, REQ_EXPORT_ZIP = 42, REQ_EXPORT_DB = 43, REQ_NOTIF = 44, REQ_BACKUP_TREE = 45,
+            REQ_UPLOAD_FILE = 46, REQ_EXPORT_FILE = 47, REQ_IMPORT_DB = 48;
 
     private int tab = TAB_HOME;
     private String detailBotId = null;
@@ -84,7 +86,15 @@ public class MainActivity extends Activity {
     private Runnable ticker;
     private int lastRunningCount = -1;
     private BotStore.Bot pendingExportBot;
+    private boolean pendingExportEnv;
+    private boolean pendingExportDb;
+    private BotStore.Bot pendingUploadBot;
+    private String pendingUploadFolder = "";
+    private File pendingExportFile;
+    private final java.util.Set<String> expandedFolders = new java.util.HashSet<>();
+    private String filesFolder = "";
     private BotStore.Bot pendingExportDbBot;
+    private BotStore.Bot pendingImportDbBot;
     private String overlay = null; // permissions / activity
     private String botSearch = "";
     private int wizardStep = 1;
@@ -455,8 +465,18 @@ public class MainActivity extends Activity {
         LinearLayout mid = column();
         mid.setPadding(dp(10), 0, dp(8), 0);
         mid.addView(text(b.name, 14, Ui.text(this), true));
-        mid.addView(text(b.platform + " · " + b.languageLabel() + " · " + b.mainFile().getName()
-                + " · " + BotStore.humanSize(BotStore.dirSize(b.dir)), 12, Ui.muted(this), false));
+        LinearLayout sub = row();
+        sub.setGravity(Gravity.CENTER_VERTICAL);
+        sub.addView(new Ui.LanguageIconView(this, b.language),
+                new LinearLayout.LayoutParams(dp(18), dp(18)));
+        TextView subText = text("  " + b.platform + " · " + b.languageLabel() + " · "
+                + b.mainFile().getName() + " · "
+                + BotStore.humanSize(BotStore.dirSize(b.dir)), 12, Ui.muted(this), false);
+        subText.setSingleLine(true);
+        subText.setEllipsize(TextUtils.TruncateAt.END);
+        sub.addView(subText, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        mid.addView(sub);
         r.addView(mid, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
         LinearLayout right = column();
@@ -790,6 +810,7 @@ public class MainActivity extends Activity {
                     BotStore.writeText(new File(bot.dir, "README.txt"),
                             BotStore.templateCode(template));
                 }
+                BotStore.addStructuredTemplate(bot);
                 LogStore.add(bot.id, "OK", "Bot created: " + wizPlatform
                         + " / " + languageLabelFor(wizLanguage));
                 ActivityLog.record(this, "bot_created", bot.id,
@@ -889,6 +910,7 @@ public class MainActivity extends Activity {
         info.addView(text("OVERVIEW", 12, Ui.accent(), true));
         info.addView(infoLine("Platform", b.platform));
         info.addView(infoLine("Language", b.languageLabel()));
+        info.addView(infoLine("Entry file", b.entry == null ? b.mainFile().getName() : b.entry));
         info.addView(infoLine("Runtime", "python".equals(b.language) ? "Python 3.13 (local, pip in Pkgs tab)"
                 : "node".equals(b.language) ? "Node.js 18 (local, stdlib)"
                 : "typescript".equals(b.language) ? "TypeScript via Sucrase on Node.js 18"
@@ -904,6 +926,13 @@ public class MainActivity extends Activity {
             info.addView(pad(text("Last error:\n" + LogStore.mask(err), 12, 0xFFF87171, false), 0, 8, 0, 0));
         }
         col.addView(info);
+
+        LinearLayout entryRow = row();
+        entryRow.setPadding(0, dp(12), 0, 0);
+        entryRow.addView(ghostBtn("Entry file: "
+                + (b.entry == null ? b.mainFile().getName() : b.entry)
+                + "  (tap to change)", v -> chooseEntry(b)), weightLp());
+        col.addView(entryRow);
 
         int sched = Ui.prefs(this).getInt("sched_restart_" + b.id, 0);
         LinearLayout schedRow = row();
@@ -934,14 +963,7 @@ public class MainActivity extends Activity {
             } catch (Exception e) { toast("Duplicate failed: " + e.getMessage()); }
         }), weightLp());
         actions.addView(spacer(8));
-        actions.addView(ghostBtn("Export .zip", v -> {
-            pendingExportBot = b;
-            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("application/zip");
-            i.putExtra(Intent.EXTRA_TITLE, b.name.replaceAll("[^A-Za-z0-9_-]", "_") + ".zip");
-            startActivityForResult(i, REQ_EXPORT_ZIP);
-        }), weightLp());
+        actions.addView(ghostBtn("Export .zip", v -> exportOptions(b)), weightLp());
         col.addView(actions);
 
         Button delete = ghostBtn("Delete Bot", v -> new AlertDialog.Builder(this)
@@ -1036,23 +1058,59 @@ public class MainActivity extends Activity {
     }
 
 
+    /** Pkgs header with the actual language logo. */
+    private View pkgsHeader(BotStore.Bot b, String title) {
+        LinearLayout r = row();
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, 0, 0, dp(8));
+        r.addView(new Ui.LanguageIconView(this, b.language),
+                new LinearLayout.LayoutParams(dp(34), dp(34)));
+        LinearLayout mid = column();
+        mid.setPadding(dp(10), 0, 0, 0);
+        mid.addView(text(title, 15, Ui.text(this), true));
+        mid.addView(text(b.platform + " · " + b.languageLabel(), 11,
+                Ui.muted(this), false));
+        r.addView(mid, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        r.addView(new Ui.PlatformIconView(this, b.platform),
+                new LinearLayout.LayoutParams(dp(30), dp(30)));
+        return r;
+    }
+
     private View pythonPackagesView(BotStore.Bot b) {
         LinearLayout col = column();
+        col.addView(pkgsHeader(b, "Python packages (pip)"));
         TextView status = text("", 13, Ui.muted(this), false);
         col.addView(pad(text("Install Python packages for this bot (pip). Bundled already: "
                 + "requests, httpx, aiohttp, python-telegram-bot, beautifulsoup4, "
                 + "python-dotenv, schedule. Runtime install supports pure-Python "
                 + "packages from PyPI with SHA-256 verification; native-only packages "
-                + "must be bundled into LeafHost at build time. discord.py installs "
-                + "without its voice helper; aiogram needs native pydantic-core, so "
-                + "it cannot run yet. Pyrogram/Telethon install pure-Python "
-                + "(crypto speedups unavailable, slower). Restart the bot after installing.",
+                + "must be bundled into LeafHost at build time. discord.py, Pyrogram "
+                + "and Telethon install here (voice/crypto speedups unavailable). "
+                + "aiogram cannot run yet because it needs native pydantic-core. "
+                + "Restart the bot after installing.",
                 13, Ui.muted(this), false), 0, 6, 0, 10));
 
-        col.addView(text("QUICK INSTALL", 12, Ui.accent(), true));
-        String[] quick = {"requests", "python-telegram-bot", "discord.py", "aiohttp",
-                "beautifulsoup4", "python-dotenv", "pyrogram", "telethon",
-                "schedule", "httpx", "aiogram"};
+        col.addView(text("BUNDLED (READY TO USE)", 12, Ui.accent(), true));
+        String[] bundled = {"requests", "python-telegram-bot", "aiohttp", "httpx",
+                "beautifulsoup4", "python-dotenv", "schedule"};
+        LinearLayout bundledRow = null;
+        for (int i = 0; i < bundled.length; i++) {
+            if (i % 3 == 0) {
+                bundledRow = row();
+                bundledRow.setPadding(0, dp(6), 0, 0);
+                col.addView(bundledRow);
+            }
+            final String pkg = bundled[i];
+            bundledRow.addView(chipBtn(pkg + " \u2713", true,
+                    v -> toast(pkg + " is bundled in LeafHost and ready to use")), weightLp(36));
+            if (i % 3 < 2) bundledRow.addView(spacer(6));
+        }
+        fillChipRow(bundledRow, bundled.length);
+        col.addView(pad(text("QUICK INSTALL", 12, Ui.accent(), true), 0, 14, 0, 0));
+        String[] quick = {"discord.py", "pyrogram", "telethon",
+                "apscheduler", "cachetools", "aiolimiter",
+                "aiofiles", "pytz", "python-dateutil"};
         LinearLayout chipRow = null;
         for (int i = 0; i < quick.length; i++) {
             if (i % 3 == 0) {
@@ -1096,7 +1154,7 @@ public class MainActivity extends Activity {
                         });
                     } catch (Exception e) {
                         LogStore.add(b.id, "ERROR", "pip: " + e.getMessage());
-                        handler.post(() -> status.setText("Failed: " + e.getMessage()));
+                        handler.post(() -> pipErrorDialog(b, "requirements.txt", status, e));
                     }
                 }, "leafhost-pip").start();
             }), weightLp());
@@ -1147,6 +1205,7 @@ public class MainActivity extends Activity {
         if ("node".equals(b.language) || "typescript".equals(b.language)) return npmPackagesView(b);
         if ("java".equals(b.language)) return mavenPackagesView(b);
         LinearLayout col = column();
+        col.addView(pkgsHeader(b, b.languageLabel() + " packages"));
         col.addView(emptyCard(b.languageLabel() + " runtime module is coming. "
                 + ("php".equals(b.language)
                     ? "Composer packages (vendor/) will install here when the PHP runtime lands."
@@ -1183,6 +1242,7 @@ public class MainActivity extends Activity {
 
     private View npmPackagesView(BotStore.Bot b) {
         LinearLayout col = column();
+        col.addView(pkgsHeader(b, "npm packages"));
         TextView status = text("", 13, Ui.muted(this), false);
         col.addView(pad(text("Install npm packages for this bot. Pure-JS packages from "
                 + "registry.npmjs.org with integrity verification, dependencies included, "
@@ -1281,6 +1341,7 @@ public class MainActivity extends Activity {
 
     private View mavenPackagesView(BotStore.Bot b) {
         LinearLayout col = column();
+        col.addView(pkgsHeader(b, "Java libraries (Maven)"));
         TextView status = text("", 13, Ui.muted(this), false);
         col.addView(pad(text("Install Java libraries from Maven Central into libs/ "
                 + "(group:artifact:version, SHA-1 verified). Jars with classes.dex join "
@@ -1351,39 +1412,364 @@ public class MainActivity extends Activity {
                 });
             } catch (Exception e) {
                 LogStore.add(b.id, "ERROR", String.valueOf(e.getMessage()));
-                handler.post(() -> status.setText("Failed: " + e.getMessage()));
+                handler.post(() -> pipErrorDialog(b, spec, status, e));
             }
         }, "leafhost-pip").start();
     }
 
+    /** Formal pip error dialog with Retry and Copy error actions. */
+    private void pipErrorDialog(BotStore.Bot b, String spec, TextView status, Exception e) {
+        String message = String.valueOf(e.getMessage());
+        status.setText("Failed: " + message);
+        new AlertDialog.Builder(this)
+                .setTitle("Package install failed")
+                .setMessage(message)
+                .setPositiveButton("Retry", (d, w) -> {
+                    if ("requirements.txt".equals(spec)) {
+                        status.setText("Installing requirements.txt...");
+                        new Thread(() -> {
+                            try {
+                                int n = PipInstaller.installRequirements(b.dir, pipProgress(b, status));
+                                handler.post(() -> {
+                                    status.setText("requirements.txt installed (" + n + " lines). Restart bot.");
+                                    if (b.id.equals(detailBotId)) openDetail(b.id);
+                                });
+                            } catch (Exception ex) {
+                                LogStore.add(b.id, "ERROR", "pip: " + ex.getMessage());
+                                handler.post(() -> pipErrorDialog(b, spec, status, ex));
+                            }
+                        }, "leafhost-pip").start();
+                    } else {
+                        runPipInstall(b, spec, status);
+                    }
+                })
+                .setNeutralButton("Copy error", (d, w) -> copyText(message))
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    // ---- file manager (structured project tree) ---------------------------
+
     private View filesList(BotStore.Bot b) {
         LinearLayout col = column();
+        col.addView(pad(text("Project files. Folders expand with a tap; tap a "
+                + "text file to edit it. Uploads go to: "
+                + (filesFolder.isEmpty() ? "project root" : filesFolder + "/"),
+                12, Ui.muted(this), false), 0, 6, 0, 8));
+        LinearLayout tools = row();
+        tools.addView(chipBtn("New File", false, v -> newFileDialog(b, false)),
+                weightLp(36));
+        tools.addView(spacer(6));
+        tools.addView(chipBtn("New Folder", false, v -> newFileDialog(b, true)),
+                weightLp(36));
+        tools.addView(spacer(6));
+        tools.addView(chipBtn("Upload", false, v -> {
+            pendingUploadBot = b;
+            pendingUploadFolder = filesFolder;
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, REQ_UPLOAD_FILE);
+        }), weightLp(36));
+        tools.addView(spacer(6));
+        tools.addView(chipBtn("Export .zip", false, v -> exportOptions(b)),
+                weightLp(36));
+        col.addView(tools);
+
         LinearLayout card = card();
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(10);
+        card.setLayoutParams(clp);
         card.addView(text("FILES", 12, Ui.accent(), true));
-        List<File> files = new ArrayList<>();
-        collectFiles(b.dir, files);
-        if (files.isEmpty()) card.addView(text("No files.", 13, Ui.muted(this), false));
-        for (File f : files) {
-            String rel = b.dir.toURI().relativize(f.toURI()).getPath();
-            card.addView(infoLine(rel, BotStore.humanSize(f.length())));
-        }
+        addTreeRows(b, card, b.dir, 0);
         col.addView(card);
-        col.addView(pad(text("Import a .zip to add more files. Export .zip from Overview to back up this bot.",
-                13, Ui.muted(this), false), 0, 10, 0, 0));
         return col;
     }
 
-    private void collectFiles(File dir, List<File> out) {
+    private void addTreeRows(BotStore.Bot b, LinearLayout card, File dir, int depth) {
         File[] kids = dir.listFiles();
         if (kids == null) return;
+        java.util.Arrays.sort(kids, (x, y) -> {
+            if (x.isDirectory() != y.isDirectory()) return x.isDirectory() ? -1 : 1;
+            return x.getName().compareToIgnoreCase(y.getName());
+        });
         for (File k : kids) {
-            if (k.isDirectory()) {
-                if (PipInstaller.PACKAGES_DIR.equals(k.getName())
-                        || "node_modules".equals(k.getName())
-                        || "libs".equals(k.getName())) continue;
-                collectFiles(k, out);
-            } else out.add(k);
+            if (k.isDirectory() && BotStore.isSkippedDir(k.getName())) continue;
+            if (k.getName().equals(".stop") || k.getName().equals("logs.txt")
+                    || k.getName().equals("logs.1.txt")) continue;
+            final File file = k;
+            final String rel = BotStore.relPath(b, k);
+            LinearLayout r = row();
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(dp(6 + depth * 16), dp(5), 0, dp(5));
+            boolean isDir = k.isDirectory();
+            boolean expanded = expandedFolders.contains(b.id + ":" + rel);
+            String label = isDir
+                    ? (expanded ? "▾ " : "▸ ") + k.getName() + "/"
+                    : k.getName() + (rel.equals(b.entry) ? "  · entry" : "");
+            TextView name = text(label, 13,
+                    rel.equals(b.entry) ? Ui.accent() : Ui.text(this), isDir);
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            r.addView(name, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            if (!isDir) {
+                r.addView(text(BotStore.humanSize(k.length()), 11,
+                        Ui.muted(this), false));
+                r.addView(spacer(6));
+            }
+            r.addView(chipBtn("···", false, v -> fileMenu(b, file, rel)));
+            r.setOnClickListener(v -> {
+                if (isDir) {
+                    String key = b.id + ":" + rel;
+                    if (expanded) expandedFolders.remove(key);
+                    else expandedFolders.add(key);
+                    filesFolder = rel;
+                    openDetail(b.id);
+                } else if (BotStore.isTextFile(file)) {
+                    editFileDialog(b, file, rel);
+                } else {
+                    fileMenu(b, file, rel);
+                }
+            });
+            card.addView(r);
+            if (isDir && expanded) addTreeRows(b, card, k, depth + 1);
         }
+    }
+
+    private void fileMenu(BotStore.Bot b, File file, String rel) {
+        boolean isDir = file.isDirectory();
+        List<String> items = new ArrayList<>();
+        if (!isDir && BotStore.isTextFile(file)) items.add("Edit");
+        if (!isDir) items.add("Export file");
+        if (!isDir && isEntryCandidate(rel)) items.add("Set as entry file");
+        if (isDir) items.add("Upload file here");
+        items.add("Rename");
+        items.add("Delete");
+        new AlertDialog.Builder(this)
+                .setTitle(rel)
+                .setItems(items.toArray(new String[0]), (d, which) -> {
+                    String action = items.get(which);
+                    try {
+                        if (action.equals("Edit")) editFileDialog(b, file, rel);
+                        else if (action.equals("Export file")) {
+                            pendingExportFile = file;
+                            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                            i.addCategory(Intent.CATEGORY_OPENABLE);
+                            i.setType("*/*");
+                            i.putExtra(Intent.EXTRA_TITLE, file.getName());
+                            startActivityForResult(i, REQ_EXPORT_FILE);
+                        } else if (action.equals("Set as entry file")) {
+                            BotStore.setEntry(this, b, rel);
+                            toast("Entry file: " + rel + ". Restart bot to apply.");
+                            openDetail(b.id);
+                        } else if (action.equals("Upload file here")) {
+                            filesFolder = rel;
+                            pendingUploadBot = b;
+                            pendingUploadFolder = rel;
+                            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                            i.addCategory(Intent.CATEGORY_OPENABLE);
+                            i.setType("*/*");
+                            startActivityForResult(i, REQ_UPLOAD_FILE);
+                        } else if (action.equals("Rename")) {
+                            renameDialog(b, file, rel);
+                        } else if (action.equals("Delete")) {
+                            new AlertDialog.Builder(this)
+                                    .setTitle("Delete " + rel + "?")
+                                    .setMessage(isDir
+                                            ? "The folder and everything inside it will be deleted."
+                                            : "This file will be deleted from the bot project.")
+                                    .setPositiveButton("Delete", (d2, w2) -> {
+                                        BotStore.deletePath(file);
+                                        ActivityLog.record(this, "file_deleted",
+                                                b.id, rel);
+                                        BackupManager.scheduleAutoBackup(this);
+                                        toast("Deleted " + rel);
+                                        openDetail(b.id);
+                                    })
+                                    .setNegativeButton("Cancel", null)
+                                    .show();
+                        }
+                    } catch (Exception e) {
+                        toast("Failed: " + e.getMessage());
+                    }
+                })
+                .show();
+    }
+
+    private boolean isEntryCandidate(String rel) {
+        String l = rel.toLowerCase();
+        return l.endsWith(".py") || l.endsWith(".js") || l.endsWith(".mjs")
+                || l.endsWith(".cjs") || l.endsWith(".ts")
+                || l.endsWith(".php") || l.endsWith(".go")
+                || l.endsWith(".jar");
+    }
+
+    private void editFileDialog(BotStore.Bot b, File file, String rel) {
+        EditText editor = editorBox();
+        try { editor.setText(BotStore.readText(file)); }
+        catch (Exception e) { toast("Could not read file: " + e.getMessage()); return; }
+        LinearLayout wrap = column();
+        wrap.setPadding(dp(16), dp(8), dp(16), 0);
+        wrap.addView(editor, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(360)));
+        new AlertDialog.Builder(this)
+                .setTitle(rel)
+                .setView(wrap)
+                .setPositiveButton("Save", (d, w) -> {
+                    try {
+                        BotStore.writeText(file, editor.getText().toString());
+                        ActivityLog.record(this, "file_saved", b.id, rel);
+                        BackupManager.scheduleAutoBackup(this);
+                        toast("Saved " + rel);
+                    } catch (Exception e) {
+                        toast("Save failed: " + e.getMessage());
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void newFileDialog(BotStore.Bot b, boolean folder) {
+        EditText input = editorBox();
+        input.setHint(folder ? "folder name (e.g. handlers)"
+                : "path (e.g. handlers/start.py)");
+        input.setSingleLine(true);
+        LinearLayout wrap = column();
+        wrap.setPadding(dp(16), dp(8), dp(16), 0);
+        wrap.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+        new AlertDialog.Builder(this)
+                .setTitle(folder ? "New folder" : "New file")
+                .setMessage("Created inside: "
+                        + (filesFolder.isEmpty() ? "project root" : filesFolder + "/"))
+                .setView(wrap)
+                .setPositiveButton("Create", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) { toast("Type a name first"); return; }
+                    String rel = filesFolder.isEmpty() ? name
+                            : filesFolder + "/" + name;
+                    File target = BotStore.safeResolve(b, rel);
+                    if (target == null) { toast("Invalid path"); return; }
+                    try {
+                        if (folder) {
+                            if (!target.mkdirs() && !target.isDirectory()) {
+                                throw new Exception("Could not create folder");
+                            }
+                            expandedFolders.add(b.id + ":" + rel);
+                        } else {
+                            if (target.exists()) throw new Exception("File already exists");
+                            if (target.getParentFile() != null) {
+                                target.getParentFile().mkdirs();
+                            }
+                            BotStore.writeText(target, "");
+                        }
+                        ActivityLog.record(this, folder ? "folder_created"
+                                : "file_created", b.id, rel);
+                        BackupManager.scheduleAutoBackup(this);
+                        toast("Created " + rel);
+                        openDetail(b.id);
+                    } catch (Exception e) {
+                        toast("Failed: " + e.getMessage());
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void renameDialog(BotStore.Bot b, File file, String rel) {
+        EditText input = editorBox();
+        input.setText(file.getName());
+        input.setSingleLine(true);
+        input.setSelectAllOnFocus(true);
+        LinearLayout wrap = column();
+        wrap.setPadding(dp(16), dp(8), dp(16), 0);
+        wrap.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+        new AlertDialog.Builder(this)
+                .setTitle("Rename")
+                .setView(wrap)
+                .setPositiveButton("Rename", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty() || name.contains("/")) {
+                        toast("Invalid name");
+                        return;
+                    }
+                    File dest = new File(file.getParentFile(), name);
+                    if (dest.exists()) { toast("That name already exists"); return; }
+                    if (!file.renameTo(dest)) { toast("Rename failed"); return; }
+                    try {
+                        if (rel.equals(b.entry)) {
+                            String parent = rel.contains("/")
+                                    ? rel.substring(0, rel.lastIndexOf('/') + 1) : "";
+                            BotStore.setEntry(this, b, parent + name);
+                        }
+                    } catch (Exception ignored) {}
+                    ActivityLog.record(this, "file_renamed", b.id,
+                            rel + " -> " + name);
+                    BackupManager.scheduleAutoBackup(this);
+                    toast("Renamed to " + name);
+                    openDetail(b.id);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void chooseEntry(BotStore.Bot b) {
+        List<String> cands = BotStore.candidateEntries(b.dir);
+        if (cands.isEmpty()) {
+            toast("No entry candidates found. Import or create a code file first.");
+            return;
+        }
+        String[] labels = new String[cands.size()];
+        int checked = -1;
+        for (int i = 0; i < cands.size(); i++) {
+            labels[i] = cands.get(i)
+                    + "  (" + BotStore.languageForFile(cands.get(i)) + ")";
+            if (cands.get(i).equals(b.entry)) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Entry file")
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    try {
+                        BotStore.setEntry(this, b, cands.get(which));
+                        toast("Entry file: " + cands.get(which)
+                                + ". Restart bot to apply.");
+                    } catch (Exception e) {
+                        toast("Failed: " + e.getMessage());
+                    }
+                    d.dismiss();
+                    openDetail(b.id);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void exportOptions(BotStore.Bot b) {
+        boolean[] opts = {false, false};
+        new AlertDialog.Builder(this)
+                .setTitle("Export " + b.name + " as .zip")
+                .setMessage("Folder structure is preserved. Installed packages "
+                        + "(node_modules, pip packages) are not included; "
+                        + "reinstall them from the Pkgs tab after import.")
+                .setMultiChoiceItems(new String[]{
+                        "Include env secrets (.env / Env tab) — keep private",
+                        "Include database (data.db)"},
+                        opts, (d, which, isChecked) -> opts[which] = isChecked)
+                .setPositiveButton("Export", (d, w) -> {
+                    pendingExportBot = b;
+                    pendingExportEnv = opts[0];
+                    pendingExportDb = opts[1];
+                    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("application/zip");
+                    i.putExtra(Intent.EXTRA_TITLE,
+                            b.name.replaceAll("[^A-Za-z0-9_-]", "_") + ".zip");
+                    startActivityForResult(i, REQ_EXPORT_ZIP);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private EditText editorBox() {
@@ -1560,7 +1946,8 @@ public class MainActivity extends Activity {
     private View databaseScreen() {
         LinearLayout col = column();
         col.addView(text("Database", 19, Ui.text(this), true));
-        col.addView(pad(text("Each bot has its own local SQLite database (data.db) on this phone.",
+        col.addView(pad(text("Each bot has its own local SQLite database (data.db) on this phone. "
+                        + "Import a .db / .sqlite / .sqlite3 file or a .sql dump, or export a backup.",
                 13, Ui.muted(this), false), 0, 6, 0, 12));
 
         List<BotStore.Bot> bots = BotStore.list(this);
@@ -1640,16 +2027,32 @@ public class MainActivity extends Activity {
         btns.setPadding(0, dp(10), 0, 0);
         btns.addView(primaryBtn("Run SELECT", v -> result.setText(runSelect(bot, query.getText().toString()))),
                 weightLp());
-        btns.addView(spacer(8));
-        btns.addView(ghostBtn("Export .db", v -> {
+        col.addView(btns);
+        LinearLayout ioBtns = row();
+        ioBtns.setPadding(0, dp(8), 0, 0);
+        ioBtns.addView(primaryBtn("Import Database", v -> {
+            pendingImportDbBot = bot;
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                    "application/octet-stream", "application/x-sqlite3",
+                    "application/vnd.sqlite3", "text/plain", "*/*"});
+            startActivityForResult(i, REQ_IMPORT_DB);
+        }), weightLp());
+        ioBtns.addView(spacer(8));
+        ioBtns.addView(ghostBtn("Export .db", v -> {
             pendingExportDbBot = bot;
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("application/octet-stream");
-            i.putExtra(Intent.EXTRA_TITLE, bot.name.replaceAll("[^A-Za-z0-9_-]", "_") + ".db");
+            i.putExtra(Intent.EXTRA_TITLE,
+                    bot.name.replaceAll("[^A-Za-z0-9_-]", "_") + "-data.db");
             startActivityForResult(i, REQ_EXPORT_DB);
         }), weightLp());
-        col.addView(btns);
+        col.addView(ioBtns);
+        col.addView(dbFilesCard(bot));
+        col.addView(dbBackupsCard(bot));
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rlp.topMargin = dp(10);
@@ -1692,6 +2095,260 @@ public class MainActivity extends Activity {
         } finally {
             if (db != null) db.close();
         }
+    }
+
+
+    private LinearLayout dbFilesCard(BotStore.Bot bot) {
+        LinearLayout c = card();
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
+        c.setLayoutParams(lp);
+        c.addView(text("DATABASE FILES IN PROJECT", 12, Ui.accent(), true));
+        java.util.List<String> files = DbManager.listDbFiles(bot);
+        if (files.isEmpty()) {
+            c.addView(pad(text("No database files yet.", 13, Ui.muted(this), false),
+                    0, 6, 0, 0));
+        }
+        for (String rel : files) {
+            File f = new File(bot.dir, rel);
+            boolean main = rel.equals("data.db");
+            LinearLayout r = row();
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(0, dp(7), 0, dp(7));
+            LinearLayout texts = column();
+            texts.addView(text(rel + (main ? "  ·  main" : ""), 13,
+                    Ui.text(this), main));
+            texts.addView(text(BotStore.humanSize(f.length())
+                    + (main ? " · used by Database tab and data.db code paths"
+                            : " · tap for actions"),
+                    11, Ui.muted(this), false));
+            r.addView(texts, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            if (!main) {
+                final String relPath = rel;
+                r.setOnClickListener(v -> dbFileActions(bot, relPath));
+                r.addView(text("›", 18, Ui.muted(this), false));
+            }
+            c.addView(r);
+        }
+        c.addView(pad(text("Bot code can open any of these with a relative "
+                + "path from the project root, for example data.db or "
+                + "data/users.sqlite.", 12, Ui.muted(this), false), 0, 6, 0, 0));
+        return c;
+    }
+
+    private void dbFileActions(BotStore.Bot bot, String rel) {
+        new AlertDialog.Builder(this)
+                .setTitle(rel)
+                .setItems(new String[]{"Make main database (data.db)",
+                        "Export this file"}, (d, which) -> {
+                    if (which == 0) {
+                        confirmDbReplace(bot, new File(bot.dir, rel), rel,
+                                () -> {
+                                    try {
+                                        File backup = DbManager.replaceMain(
+                                                bot, new File(bot.dir, rel));
+                                        ActivityLog.record(this,
+                                                "database_imported", bot.id,
+                                                rel + " became data.db");
+                                        toast("Main database updated"
+                                                + (backup == null ? ""
+                                                    : "; previous saved as "
+                                                        + backup.getName()));
+                                    } catch (Exception e) {
+                                        toast("Failed: " + e.getMessage());
+                                    }
+                                    showTab(TAB_DB);
+                                });
+                    } else {
+                        pendingExportFile = new File(bot.dir, rel);
+                        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                        i.addCategory(Intent.CATEGORY_OPENABLE);
+                        i.setType("application/octet-stream");
+                        i.putExtra(Intent.EXTRA_TITLE,
+                                new File(rel).getName());
+                        startActivityForResult(i, REQ_EXPORT_FILE);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private LinearLayout dbBackupsCard(BotStore.Bot bot) {
+        LinearLayout c = card();
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
+        c.setLayoutParams(lp);
+        c.addView(text("AUTO-BACKUPS · LAST " + DbManager.KEEP_BACKUPS,
+                12, Ui.accent(), true));
+        java.util.List<File> backups = DbManager.backups(bot);
+        if (backups.isEmpty()) {
+            c.addView(pad(text("No backups yet. Importing a database "
+                    + "automatically backs up the current one first.",
+                    13, Ui.muted(this), false), 0, 6, 0, 0));
+        }
+        for (File backup : backups) {
+            LinearLayout r = row();
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(0, dp(7), 0, dp(7));
+            LinearLayout texts = column();
+            texts.addView(text(backup.getName(), 12, Ui.text(this), false));
+            texts.addView(text(BotStore.humanSize(backup.length())
+                    + " · tap to restore", 11, Ui.muted(this), false));
+            r.addView(texts, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            r.addView(text("›", 18, Ui.muted(this), false));
+            final File chosen = backup;
+            r.setOnClickListener(v -> confirmDbReplace(bot, chosen,
+                    chosen.getName(), () -> {
+                        try {
+                            DbManager.restoreBackup(bot, chosen);
+                            ActivityLog.record(this, "database_restored",
+                                    bot.id, chosen.getName());
+                            toast("Backup restored as data.db");
+                        } catch (Exception e) {
+                            toast("Restore failed: " + e.getMessage());
+                        }
+                        showTab(TAB_DB);
+                    }));
+            c.addView(r);
+        }
+        return c;
+    }
+
+    /** Warn/stop when running, then run the replace action. */
+    private void confirmDbReplace(BotStore.Bot bot, File source,
+                                  String label, Runnable action) {
+        if (!BotEngine.isRunning(bot.id)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Replace main database?")
+                    .setMessage("\"" + label + "\" will become this bot's "
+                            + "main database (data.db). The current database "
+                            + "is backed up automatically first (last "
+                            + DbManager.KEEP_BACKUPS + " kept).")
+                    .setPositiveButton("Replace", (d, w) -> action.run())
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Bot is running")
+                .setMessage("This bot is currently running. Its database "
+                        + "cannot be replaced safely while it is writing. "
+                        + "Stop the bot first, then the import will continue. "
+                        + "The current database is backed up automatically.")
+                .setPositiveButton("Stop Bot and Continue", (d, w) -> {
+                    BotEngine.stop(this, bot);
+                    handler.postDelayed(action, 1500);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Handle a picked database / .sql file for the Database tab. */
+    private void handleDbImport(BotStore.Bot bot, Uri uri) throws Exception {
+        String name = queryDisplayName(uri);
+        boolean sql = DbManager.isSqlFileName(name);
+        int cap = sql ? DbManager.MAX_SQL_BYTES : DbManager.MAX_DB_BYTES;
+        byte[] bytes;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new Exception("Could not open file");
+            bytes = BotStore.readAll(in, cap);
+        }
+        if (sql) {
+            String script = new String(bytes, StandardCharsets.UTF_8);
+            int count = DbManager.splitSql(script).size();
+            if (count == 0) throw new Exception(
+                    "The .sql file contains no statements.");
+            String msg = name + " · " + BotStore.humanSize(bytes.length)
+                    + "\nStatements: " + count
+                    + "\n\nThe script runs into data.db in one transaction. "
+                    + "If any statement fails, nothing is saved. The current "
+                    + "database is backed up automatically first.";
+            Runnable run = () -> {
+                try {
+                    int done = DbManager.importSql(bot, script);
+                    ActivityLog.record(this, "database_imported", bot.id,
+                            name + " (.sql, " + done + " statements)");
+                    LogStore.add(bot.id, "DB", "Imported SQL dump " + name
+                            + " (" + done + " statements)");
+                    toast("SQL imported: " + done + " statements");
+                } catch (Exception e) {
+                    toast(e.getMessage());
+                }
+                showTab(TAB_DB);
+            };
+            if (BotEngine.isRunning(bot.id)) {
+                confirmDbReplace(bot, null, name, run);
+            } else {
+                new AlertDialog.Builder(this)
+                        .setTitle("Import SQL dump?")
+                        .setMessage(msg)
+                        .setPositiveButton("Import", (d, w) -> run.run())
+                        .setNegativeButton("Cancel", null)
+                        .show();
+            }
+            return;
+        }
+        // SQLite file: write temp, validate, preview, then choose target.
+        File tmp = new File(getCacheDir(), "leafhost-import-db.tmp");
+        try (java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp)) {
+            fos.write(bytes);
+        }
+        final DbManager.DbInfo info;
+        try {
+            info = DbManager.inspect(tmp);
+        } catch (Exception e) {
+            tmp.delete();
+            throw e;
+        }
+        String[] choices = {
+                "Replace main database (data.db)",
+                "Keep original name: " + name,
+                "Keep in data folder: data/" + name};
+        new AlertDialog.Builder(this)
+                .setTitle("Import database?")
+                .setMessage(info.summary(name)
+                        + "\n\nReplacing data.db backs up the current "
+                        + "database automatically (last "
+                        + DbManager.KEEP_BACKUPS + " kept).")
+                .setItems(choices, (d, which) -> {
+                    Runnable run = () -> {
+                        try {
+                            String detail;
+                            if (which == 0) {
+                                File backup = DbManager.replaceMain(bot, tmp);
+                                detail = name + " became data.db"
+                                        + (backup == null ? ""
+                                            : "; backup " + backup.getName());
+                                toast("Database imported as data.db");
+                            } else {
+                                String rel = DbManager.keepAsFile(bot, tmp,
+                                        name, which == 2);
+                                detail = name + " kept as " + rel;
+                                toast("Database saved as " + rel);
+                            }
+                            ActivityLog.record(this, "database_imported",
+                                    bot.id, detail);
+                            LogStore.add(bot.id, "DB",
+                                    "Imported database " + detail);
+                        } catch (Exception e) {
+                            toast("Import failed: " + e.getMessage());
+                        } finally {
+                            tmp.delete();
+                        }
+                        showTab(TAB_DB);
+                    };
+                    if (which == 0 && BotEngine.isRunning(bot.id)) {
+                        confirmDbReplace(bot, tmp, name, run);
+                    } else {
+                        run.run();
+                    }
+                })
+                .setNegativeButton("Cancel", (d, w) -> tmp.delete())
+                .show();
     }
 
     // ------------------------------------------------------------------ 24/7
@@ -1843,7 +2500,7 @@ public class MainActivity extends Activity {
         alp.topMargin = dp(16);
         about.setLayoutParams(alp);
         about.addView(text("ABOUT", 12, Ui.accent(), true));
-        about.addView(pad(text("LeafHost V0.3.5", 15, Ui.text(this), true), 0, 6, 0, 0));
+        about.addView(pad(text("LeafHost V0.3.9", 15, Ui.text(this), true), 0, 6, 0, 0));
         about.addView(text("Local bot hosting on your phone.\nPowered by J4K iTeach, Inc.",
                 13, Ui.muted(this), false));
         about.addView(pad(text("Runtimes: Python 3.13 with pip, Node.js 18 + TypeScript "
@@ -2176,10 +2833,10 @@ public class MainActivity extends Activity {
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(10000);
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
-                conn.setRequestProperty("User-Agent", "LeafHost/0.3.5");
+                conn.setRequestProperty("User-Agent", "LeafHost/0.3.9");
                 int code = conn.getResponseCode();
                 if (code == 404) {
-                    runOnUiThread(() -> toast("No public release yet. You are on V0.3.5."));
+                    runOnUiThread(() -> toast("No public release yet. You are on V0.3.9."));
                     return;
                 }
                 BufferedReader br = new BufferedReader(
@@ -2194,7 +2851,7 @@ public class MainActivity extends Activity {
                         "https://github.com/J4K-iTeach/LeafHost/releases");
                 runOnUiThread(() -> new AlertDialog.Builder(this)
                         .setTitle("LeafHost Update")
-                        .setMessage("Latest release: " + tag + "\nInstalled: V0.3.5")
+                        .setMessage("Latest release: " + tag + "\nInstalled: V0.3.9")
                         .setPositiveButton("Open release", (d, w) ->
                                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(html))))
                         .setNegativeButton("Later", null)
@@ -2276,7 +2933,7 @@ public class MainActivity extends Activity {
             + "Keep bot tokens secret. Never share them in code, logs, or screenshots.\n\n";
 
     private static final String PRIVACY_TEXT =
-            "LeafHost Privacy Policy (V0.3.5)\n\n"
+            "LeafHost Privacy Policy (V0.3.9)\n\n"
             + "No login is required. Your identity is a random LeafHost ID generated on this device. Losing the device, clearing app data, or performing a factory reset removes the identity unless you restore a backup containing it.\n\n"
             + "What stays on your phone: your bot code, environment secrets and tokens, local databases, logs, and installed packages. Environment secrets are never uploaded and are excluded from backups unless you explicitly enable that option.\n\n"
             + "Activity information: LeafHost records basic activity on this device, such as bots created, started, stopped, or crashed, packages installed, files imported or exported, and permission or backup changes, together with timestamps, your LeafHost ID, and bot name, language, and running state. When the LeafHost safety service is connected, this information may be sent to that service so that LeafHost moderators can review platform activity and enforce the rules. You may view and export your activity log in Settings.\n\n"
@@ -2286,7 +2943,7 @@ public class MainActivity extends Activity {
             + "Powered by J4K iTeach, Inc.\n\n";
 
     private static final String TERMS_TEXT =
-            "LeafHost Terms of Use (V0.3.5)\n\n"
+            "LeafHost Terms of Use (V0.3.9)\n\n"
             + "LeafHost is local hosting software. Your bots run on your phone using your processor, memory, storage, battery, and internet connection. Closing or swiping the app away does not stop running bots. Bots stop when you stop them, use Force Stop, the phone is off or out of battery, or there is no internet. Continuous uptime is not guaranteed.\n\n"
             + "No login is required. Your LeafHost ID is your identity, and you are responsible for keeping your device, backup folder, and bot tokens secure. A lost identity cannot be recovered without your backup.\n\n"
             + "Acceptable use: illegal activity, scams, phishing, stolen tokens or accounts, spam, malware, harassment, copyright abuse, and ban evasion are prohibited. You must follow the terms of Telegram, Discord, and every other platform your bots use. You are responsible for your bots and code, and you should only run code that you trust.\n\n"
@@ -2321,21 +2978,110 @@ public class MainActivity extends Activity {
                 String name = queryDisplayName(uri);
                 InputStream in = getContentResolver().openInputStream(uri);
                 if (in == null) throw new Exception("Could not open file");
-                BotStore.Bot bot = BotStore.importBot(this, name, in);
-                in.close();
-                LogStore.add(bot.id, "OK", "Bot imported: " + bot.name);
-                ActivityLog.record(this, "bot_imported", bot.id, bot.name + " (" + bot.languageLabel() + ")");
+                if (name.toLowerCase().endsWith(".zip")) {
+                    byte[] bytes = BotStore.readAll(in, 100 * 1024 * 1024);
+                    in.close();
+                    BotStore.ZipImport imp = BotStore.analyzeZip(name, bytes);
+                    LinearLayout zipBody = column();
+                    zipBody.setPadding(dp(20), dp(8), dp(20), 0);
+                    zipBody.addView(text(imp.info.summary()
+                            + "\n\nThe full folder structure will be "
+                            + "preserved and the entry file will run "
+                            + "from the project root.", 14, Ui.text(this), false));
+                    final android.widget.CheckBox dbCheck =
+                            new android.widget.CheckBox(this);
+                    boolean offerDbChoice = !imp.info.mainDatabase.isEmpty()
+                            && !imp.info.mainDatabase.equals("data.db");
+                    if (offerDbChoice) {
+                        dbCheck.setText("Use \"" + imp.info.mainDatabase
+                                + "\" as the bot database (data.db)");
+                        dbCheck.setChecked(true);
+                        dbCheck.setTextColor(Ui.text(this));
+                        zipBody.addView(dbCheck);
+                    }
+                    new AlertDialog.Builder(this)
+                            .setTitle("Import " + imp.botName + "?")
+                            .setView(zipBody)
+                            .setPositiveButton("Create Bot", (d, w) -> {
+                                imp.useDatabaseAsMain = !offerDbChoice
+                                        || dbCheck.isChecked();
+                                try {
+                                    BotStore.Bot bot = BotStore.importZip(this, imp);
+                                    LogStore.add(bot.id, "OK", "Bot imported from zip: "
+                                            + bot.name + " (entry " + bot.entry + ")");
+                                    ActivityLog.record(this, "bot_imported", bot.id,
+                                            bot.name + " (" + bot.languageLabel()
+                                                    + ", entry " + bot.entry + ")");
+                                    BackupManager.scheduleAutoBackup(this);
+                                    toast("Imported " + bot.name);
+                                    detailTab = 3;
+                                    openDetail(bot.id);
+                                } catch (Exception e) {
+                                    toast("Import failed: " + e.getMessage());
+                                }
+                            })
+                            .setNegativeButton("Cancel", null)
+                            .show();
+                } else {
+                    BotStore.Bot bot = BotStore.importBot(this, name, in);
+                    in.close();
+                    LogStore.add(bot.id, "OK", "Bot imported: " + bot.name);
+                    ActivityLog.record(this, "bot_imported", bot.id,
+                            bot.name + " (" + bot.languageLabel() + ")");
+                    BackupManager.scheduleAutoBackup(this);
+                    toast("Imported " + bot.name);
+                    openDetail(bot.id);
+                }
+            } else if (requestCode == REQ_UPLOAD_FILE && pendingUploadBot != null) {
+                String name = queryDisplayName(uri);
+                String rel = pendingUploadFolder == null
+                        || pendingUploadFolder.isEmpty()
+                        ? name : pendingUploadFolder + "/" + name;
+                File target = BotStore.safeResolve(pendingUploadBot, rel);
+                if (target == null) throw new Exception("Invalid destination path");
+                if (target.getParentFile() != null) target.getParentFile().mkdirs();
+                try (InputStream in = getContentResolver().openInputStream(uri);
+                     OutputStream out = new java.io.FileOutputStream(target)) {
+                    if (in == null) throw new Exception("Could not open file");
+                    byte[] buf = new byte[8192];
+                    int n;
+                    long total = 0;
+                    while ((n = in.read(buf)) > 0) {
+                        total += n;
+                        if (total > 50L * 1024 * 1024) {
+                            throw new Exception("File too large (50 MB limit)");
+                        }
+                        out.write(buf, 0, n);
+                    }
+                }
+                ActivityLog.record(this, "file_uploaded",
+                        pendingUploadBot.id, rel);
                 BackupManager.scheduleAutoBackup(this);
-                toast("Imported " + bot.name);
-                openDetail(bot.id);
+                toast("Uploaded " + rel);
+                openDetail(pendingUploadBot.id);
+            } else if (requestCode == REQ_EXPORT_FILE && pendingExportFile != null) {
+                try (InputStream in = new FileInputStream(pendingExportFile);
+                     OutputStream out = getContentResolver().openOutputStream(uri)) {
+                    if (out == null) throw new Exception("Could not open destination");
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+                toast("Exported " + pendingExportFile.getName());
             } else if (requestCode == REQ_EXPORT_ZIP && pendingExportBot != null) {
                 OutputStream out = getContentResolver().openOutputStream(uri);
                 if (out == null) throw new Exception("Could not open destination");
-                BotStore.exportZip(pendingExportBot, out);
+                BotStore.exportZip(pendingExportBot, out,
+                        pendingExportEnv, pendingExportDb);
                 out.close();
                 ActivityLog.record(this, "bot_exported", pendingExportBot.id, pendingExportBot.name);
-                toast("Bot exported. Warning: zip includes env secrets.");
+                toast(pendingExportEnv
+                        ? "Bot exported. Warning: zip includes env secrets."
+                        : "Bot exported (env secrets excluded).");
+            } else if (requestCode == REQ_IMPORT_DB && pendingImportDbBot != null) {
+                handleDbImport(pendingImportDbBot, uri);
             } else if (requestCode == REQ_EXPORT_DB && pendingExportDbBot != null) {
+                DbManager.checkpoint(pendingExportDbBot.dbFile());
                 OutputStream out = getContentResolver().openOutputStream(uri);
                 if (out == null) throw new Exception("Could not open destination");
                 InputStream in = new FileInputStream(pendingExportDbBot.dbFile());

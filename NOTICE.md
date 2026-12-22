@@ -45,6 +45,15 @@ downloaded by the user, onto the user's device, from PyPI / the npm registry
 / Maven Central. They are not part of LeafHost and remain under their own
 licenses.
 
+## Brand icons
+
+Platform and language glyphs (Telegram, Discord, Python, JavaScript,
+TypeScript, PHP, Go, OpenJDK) are exact paths from
+[Simple Icons](https://simpleicons.org) (CC0 1.0), fetched from
+`https://cdn.simpleicons.org/{slug}` and stored as Android vector
+drawables in `app/src/main/res/drawable/ic_brand_*.xml`. The glyphs are
+used nominatively in platform/language pickers and badges only.
+
 ## Trademarks
 
 Telegram, Discord, Python, Node.js and other names are trademarks of their

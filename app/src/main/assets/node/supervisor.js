@@ -86,42 +86,106 @@ global.leafhost = {
 };
 
 let desiredSet = new Set();
+function fileFromCommand(cmd) {
+  for (const tok of String(cmd || '').trim().split(/\s+/)) {
+    const s = tok.replace(/["']/g, '').replace(/^\.\//, '');
+    if (/\.(js|mjs|cjs|ts)$/i.test(s)) return s;
+  }
+  return '';
+}
 function entryFile(dir) {
-  if (fs.existsSync(path.join(dir, 'index.ts'))) return { file: path.join(dir, 'index.ts'), ts: true };
-  if (fs.existsSync(path.join(dir, 'index.js'))) return { file: path.join(dir, 'index.js'), ts: false };
+  // 1) Entry chosen in LeafHost (bot.json), e.g. src/index.js.
+  const meta = readJson(path.join(dir, 'bot.json'), null);
+  if (meta && meta.entry) {
+    const f = path.join(dir, meta.entry);
+    if (fs.existsSync(f) && /\.(js|mjs|cjs|ts)$/i.test(f)) {
+      return { file: f, ts: f.endsWith('.ts') };
+    }
+  }
+  // 2) package.json main / scripts.start, Procfile.
   const pkg = readJson(path.join(dir, 'package.json'), null);
-  if (pkg && pkg.main) {
-    const f = path.join(dir, pkg.main);
+  const fromPkg = pkg && (pkg.main || fileFromCommand(pkg.scripts && pkg.scripts.start));
+  if (fromPkg) {
+    const f = path.join(dir, fromPkg);
     if (fs.existsSync(f)) return { file: f, ts: f.endsWith('.ts') };
+  }
+  try {
+    const proc = fs.readFileSync(path.join(dir, 'Procfile'), 'utf8');
+    for (const line of proc.split('\n')) {
+      const f = fileFromCommand(line.slice(line.indexOf(':') + 1));
+      if (f && fs.existsSync(path.join(dir, f))) {
+        return { file: path.join(dir, f), ts: f.endsWith('.ts') };
+      }
+    }
+  } catch (e) {}
+  // 3) Known structured locations.
+  const candidates = ['index.ts', 'index.js', 'bot.ts', 'bot.js', 'main.ts',
+    'main.js', 'app.js', 'server.js', 'src/index.ts', 'src/index.js',
+    'src/bot.ts', 'src/bot.js', 'src/main.ts', 'src/main.js',
+    'app/index.js', 'bot/index.js'];
+  for (const cand of candidates) {
+    const f = path.join(dir, cand);
+    if (fs.existsSync(f)) return { file: f, ts: cand.endsWith('.ts') };
   }
   return null;
 }
-function compileTs(dir, file) {
+function compileTs(dir, entryFilePath) {
+  // Transpile every .ts file, preserving the folder structure, so
+  // relative imports (./commands/hello, ../utils/text) keep working.
   const sucrase = require(path.join(__dirname, 'sucrase'));
-  const src = fs.readFileSync(file, 'utf8');
-  const out = sucrase.transform(src, { transforms: ['typescript', 'imports'] }).code;
   const buildDir = path.join(dir, '.leafhost-build');
-  fs.mkdirSync(buildDir, { recursive: true });
-  const outFile = path.join(buildDir, 'index.js');
-  fs.writeFileSync(outFile, out);
-  return outFile;
+  const skip = new Set(['node_modules', '.leafhost-build', '.leafhost-packages', '.git']);
+  function walk(cur) {
+    for (const name of fs.readdirSync(cur)) {
+      if (skip.has(name)) continue;
+      const full = path.join(cur, name);
+      const st = fs.statSync(full);
+      if (st.isDirectory()) walk(full);
+      else if (name.endsWith('.ts')) {
+        const rel = path.relative(dir, full).replace(/\.ts$/, '.js');
+        const outFile = path.join(buildDir, rel);
+        fs.mkdirSync(path.dirname(outFile), { recursive: true });
+        const src = fs.readFileSync(full, 'utf8');
+        fs.writeFileSync(outFile,
+          sucrase.transform(src, { transforms: ['typescript', 'imports'] }).code);
+      } else if (/\.(js|mjs|cjs|json)$/.test(name)) {
+        const rel = path.relative(dir, full);
+        const outFile = path.join(buildDir, rel);
+        fs.mkdirSync(path.dirname(outFile), { recursive: true });
+        fs.copyFileSync(full, outFile);
+      }
+    }
+  }
+  walk(dir);
+  return path.join(buildDir,
+    path.relative(dir, entryFilePath).replace(/\.ts$/, '.js'));
 }
 function startBot(botId) {
   if (running.has(botId)) return;
   const dir = path.join(BOTS, botId);
   const entry = entryFile(dir);
-  if (!entry) { log(botId, 'ERROR', 'No index.js / index.ts found'); errors[botId] = 'no entry file'; writeState(); return; }
+  if (!entry) { log(botId, 'ERROR', 'No entry file found (index.js, src/index.js, package.json main). Choose an entry in bot Overview.'); errors[botId] = 'no entry file'; writeState(); return; }
   try { fs.unlinkSync(path.join(dir, '.stop')); } catch (e) {}
   const env = readEnv(dir);
   const prev = running.get(botId);
   running.set(botId, { startedAt: Date.now(), restarts: prev ? prev.restarts : 0, env, dir });
   delete errors[botId];
   writeState();
-  log(botId, 'INFO', 'Node bot starting (' + path.basename(entry.file) + ')');
+  log(botId, 'INFO', 'Node bot starting (' + path.relative(dir, entry.file) + ')');
   als.run({ botId, env, dir }, () => {
     try {
       for (const k of Object.keys(env)) process.env[k] = env[k];
       process.chdir(dir);
+      // Project node_modules must resolve even for compiled TS output.
+      try {
+        const Module = require('module');
+        const nm = path.join(dir, 'node_modules');
+        if (!Module.globalPaths.includes(nm)) Module.globalPaths.push(nm);
+        if (process.env.NODE_PATH !== nm) {
+          process.env.NODE_PATH = nm;
+          Module._initPaths();
+        }
+      } catch (e) {}
       const file = entry.ts ? compileTs(dir, entry.file) : entry.file;
       delete require.cache[require.resolve(file)];
       const mod = require(file);

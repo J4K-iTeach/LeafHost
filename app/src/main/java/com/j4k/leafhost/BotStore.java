@@ -15,6 +15,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -35,11 +37,18 @@ public final class BotStore {
         public String platform;   // Telegram / Discord / Custom
         public String template;
         public String language;   // python / node / typescript / java / php / go
+        public String entry;      // relative entry path, e.g. src/index.js
         public long createdAt;
         public File dir;
         public File mainPy() { return new File(dir, "main.py"); }
         public File mainFile() {
-            String[] names = {"main.py", "index.ts", "index.js", "main.php", "main.go", "bot.jar"};
+            if (entry != null && !entry.isEmpty()) {
+                File ef = new File(dir, entry);
+                if (ef.isFile()) return ef;
+            }
+            String[] names = {"main.py", "bot.py", "app.py", "run.py", "index.ts",
+                    "index.js", "bot.js", "main.js", "main.php", "main.go", "bot.jar",
+                    "src/main.py", "src/index.ts", "src/index.js"};
             // Prefer the file matching the declared language.
             String want = "node".equals(language) ? "index.js"
                     : "typescript".equals(language) ? "index.ts"
@@ -109,6 +118,10 @@ public final class BotStore {
             b.template = j.optString("template", "blank");
             b.language = j.optString("language", "");
             if (b.language.isEmpty()) b.language = detectLanguage(dir); // V0.1 compat
+            b.entry = j.optString("entry", "");
+            if (b.entry.isEmpty() || !new File(dir, b.entry).isFile()) {
+                b.entry = detectEntry(dir, b.language);
+            }
             b.createdAt = j.optLong("createdAt", dir.lastModified());
             return b;
         } catch (Exception e) {
@@ -130,6 +143,7 @@ public final class BotStore {
         j.put("platform", platform);
         j.put("template", template);
         j.put("language", language);
+        j.put("entry", mainFileName(language));
         j.put("createdAt", System.currentTimeMillis());
         writeText(new File(dir, "bot.json"), j.toString(2));
         writeText(new File(dir, mainFileName(language)), code);
@@ -139,19 +153,45 @@ public final class BotStore {
     }
 
     public static Bot duplicate(Context c, Bot src) throws Exception {
-        Bot copy = create(c, src.name + " copy", src.platform, src.template, src.language,
-                "java".equals(src.language) ? "" : readText(src.mainFile()));
-        if ("java".equals(src.language)) {
-            // binary jar copy
-            try (FileInputStream in = new FileInputStream(src.mainFile());
-                 FileOutputStream out = new FileOutputStream(copy.mainFile())) {
-                byte[] buf = new byte[8192]; int n;
-                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            } catch (Exception ignored) {}
+        Bot copy = create(c, src.name + " copy", src.platform, src.template,
+                src.language, "");
+        copyTree(src.dir, copy.dir);
+        // Restore identity files for the copy (create() wrote fresh ones,
+        // copyTree overwrote bot.json with the source identity).
+        JSONObject j = new JSONObject(readText(new File(copy.dir, "bot.json")));
+        j.put("name", src.name + " copy");
+        j.put("createdAt", System.currentTimeMillis());
+        writeText(new File(copy.dir, "bot.json"), j.toString(2));
+        new File(copy.dir, "logs.txt").delete();
+        new File(copy.dir, ".stop").delete();
+        return read(copy.dir);
+    }
+
+    private static void copyTree(File from, File to) throws Exception {
+        File[] kids = from.listFiles();
+        if (kids == null) return;
+        for (File k : kids) {
+            if (isSkippedDir(k.getName()) && k.isDirectory()) continue;
+            File dest = new File(to, k.getName());
+            if (k.isDirectory()) { dest.mkdirs(); copyTree(k, dest); }
+            else {
+                if (dest.getParentFile() != null) dest.getParentFile().mkdirs();
+                try (FileInputStream in = new FileInputStream(k);
+                     FileOutputStream out = new FileOutputStream(dest)) {
+                    byte[] buf = new byte[8192]; int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+            }
         }
-        writeText(new File(copy.dir, "env.properties"),
-                readText(new File(src.dir, "env.properties")));
-        return copy;
+    }
+
+    public static boolean isSkippedDir(String name) {
+        return "__MACOSX".equals(name) || ".git".equals(name)
+                || "node_modules".equals(name)
+                || PipInstaller.PACKAGES_DIR.equals(name)
+                || ".leafhost-build".equals(name) || ".dex-opt".equals(name)
+                || "__pycache__".equals(name) || ".venv".equals(name)
+                || "venv".equals(name) || ".idea".equals(name);
     }
 
     public static void delete(Bot b) {
@@ -235,61 +275,404 @@ public final class BotStore {
         return new JSONObject(readEnv(b)).toString();
     }
 
+    // ---- structured projects: detection --------------------------------
+
+    /** Result of analysing a bot project (zip contents or folder). */
+    public static final class ProjectInfo {
+        public String language = "python";
+        public String platform = "Custom";
+        public String entry = "";
+        public int fileCount;
+        public int folderCount;
+        public int skipped;
+        public long totalBytes;
+        public boolean hasRequirements;
+        public boolean hasPackageJson;
+        public boolean hasEnv;
+        public boolean wrapperStripped;
+        /** Database files found in the project (root or data/ first). */
+        public final java.util.List<String> databases = new ArrayList<>();
+        /** Database chosen to become the bot's main data.db, or "". */
+        public String mainDatabase = "";
+        public String summary() {
+            return fileCount + " files, " + folderCount + " folders\n"
+                    + "Platform: " + platform + "\n"
+                    + "Language: " + language + "\n"
+                    + "Entry file: " + (entry.isEmpty() ? "not detected" : entry) + "\n"
+                    + "requirements.txt: " + (hasRequirements ? "found" : "no") + "\n"
+                    + "package.json: " + (hasPackageJson ? "found" : "no") + "\n"
+                    + ".env file: " + (hasEnv
+                        ? "found (imported to Env tab, values masked in logs)" : "no")
+                    + (databases.isEmpty() ? "\nDatabase: none in zip"
+                        : "\nDatabase: " + String.join(", ", databases)
+                            + (mainDatabase.isEmpty() ? ""
+                                : " (\"" + mainDatabase
+                                    + "\" becomes the bot database data.db)"))
+                    + (skipped > 0 ? "\nSkipped " + skipped
+                        + " generated/VCS entries (node_modules, .git, caches); "
+                        + "reinstall packages in the Pkgs tab." : "")
+                    + (wrapperStripped ? "\nTop-level wrapper folder removed." : "");
+        }
+    }
+
+    public static final class ZipImport {
+        public final Map<String, byte[]> files = new LinkedHashMap<>();
+        public ProjectInfo info = new ProjectInfo();
+        public String botName = "Imported Bot";
+        /** Import the detected database as the bot's main data.db. */
+        public boolean useDatabaseAsMain = true;
+    }
+
+    private static final String[] ENTRY_CANDIDATES = {
+            "main.py", "bot.py", "app.py", "run.py", "__main__.py",
+            "index.js", "bot.js", "main.js", "app.js", "server.js",
+            "index.ts", "bot.ts", "main.ts", "app.ts",
+            "src/main.py", "src/bot.py", "src/app.py",
+            "src/index.js", "src/bot.js", "src/main.js",
+            "src/index.ts", "src/bot.ts", "src/main.ts",
+            "app/main.py", "app/index.js", "bot/main.py", "bot/index.js",
+            "main.php", "index.php", "src/main.php",
+            "main.go", "cmd/main.go", "bot.jar", "main.jar"};
+
+    /** Candidate entry files present in a project folder, best first. */
+    public static List<String> candidateEntries(File dir) {
+        List<String> out = new ArrayList<>();
+        for (String cand : ENTRY_CANDIDATES) {
+            if (new File(dir, cand).isFile()) out.add(cand);
+        }
+        // Any other shallow code file can be chosen manually.
+        collectCandidates(dir, dir, 0, out);
+        return out;
+    }
+
+    private static void collectCandidates(File root, File dir, int depth,
+                                          List<String> out) {
+        if (depth > 3 || out.size() >= 40) return;
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File k : kids) {
+            if (k.isDirectory()) {
+                if (!isSkippedDir(k.getName())) collectCandidates(root, k, depth + 1, out);
+            } else {
+                String n = k.getName().toLowerCase();
+                if (n.endsWith(".py") || n.endsWith(".js") || n.endsWith(".mjs")
+                        || n.endsWith(".cjs") || n.endsWith(".ts")
+                        || n.endsWith(".php") || n.endsWith(".go")
+                        || n.endsWith(".jar")) {
+                    String rel = root.toURI().relativize(k.toURI()).getPath();
+                    if (!out.contains(rel)) out.add(rel);
+                }
+            }
+        }
+    }
+
+    public static String detectEntry(File dir, String language) {
+        // package.json main / scripts.start, Procfile first.
+        String fromManifest = manifestEntry(readFileQuiet(new File(dir, "package.json")),
+                readFileQuiet(new File(dir, "Procfile")));
+        if (!fromManifest.isEmpty() && new File(dir, fromManifest).isFile()) {
+            return fromManifest;
+        }
+        for (String cand : ENTRY_CANDIDATES) {
+            if (new File(dir, cand).isFile()
+                    && (language == null || language.isEmpty()
+                        || languageForFile(cand).equals(language))) return cand;
+        }
+        List<String> cands = candidateEntries(dir);
+        return cands.isEmpty() ? mainFileName(language == null ? "python" : language)
+                : cands.get(0);
+    }
+
+    private static String readFileQuiet(File f) {
+        try { return f.isFile() ? readText(f) : ""; } catch (Exception e) { return ""; }
+    }
+
+    /** Entry from package.json (main, scripts.start) or Procfile. */
+    static String manifestEntry(String packageJson, String procfile) {
+        try {
+            if (packageJson != null && !packageJson.trim().isEmpty()) {
+                JSONObject j = new JSONObject(packageJson);
+                String main = j.optString("main", "").trim();
+                if (!main.isEmpty()) return cleanRel(main);
+                JSONObject scripts = j.optJSONObject("scripts");
+                if (scripts != null) {
+                    String start = scripts.optString("start", "");
+                    String f = fileFromCommand(start);
+                    if (!f.isEmpty()) return f;
+                }
+            }
+        } catch (Exception ignored) {}
+        if (procfile != null) {
+            for (String line : procfile.split("\n")) {
+                String s = line.trim();
+                int colon = s.indexOf(':');
+                if (colon > 0) {
+                    String f = fileFromCommand(s.substring(colon + 1));
+                    if (!f.isEmpty()) return f;
+                }
+            }
+        }
+        return "";
+    }
+
+    private static String fileFromCommand(String cmd) {
+        if (cmd == null) return "";
+        for (String tok : cmd.trim().split("\\s+")) {
+            String s = cleanRel(tok.replace("\"", "").replace("'", ""));
+            String l = s.toLowerCase();
+            if (l.endsWith(".py") || l.endsWith(".js") || l.endsWith(".mjs")
+                    || l.endsWith(".cjs") || l.endsWith(".ts")
+                    || l.endsWith(".php") || l.endsWith(".go")
+                    || l.endsWith(".jar")) return s;
+        }
+        return "";
+    }
+
+    private static String cleanRel(String s) {
+        String out = s == null ? "" : s.trim().replace('\\', '/');
+        while (out.startsWith("./")) out = out.substring(2);
+        while (out.startsWith("/")) out = out.substring(1);
+        return out;
+    }
+
+    /** 0 = root data.db, 1 = data/data.db, 2 = other db at root/data/. */
+    private static int dbRank(String rel) {
+        String r = rel.toLowerCase();
+        if (r.equals("data.db")) return 0;
+        if (r.equals("data/data.db")) return 1;
+        if (!r.contains("/") || r.startsWith("data/")) return 2;
+        return 3;
+    }
+
+    /** Detect language/platform/entry from a rel-path -> bytes map. */
+    public static ProjectInfo analyzeProject(Map<String, byte[]> files) {
+        ProjectInfo info = new ProjectInfo();
+        info.fileCount = files.size();
+        Set<String> folders = new HashSet<>();
+        int py = 0, js = 0, ts = 0, php = 0, go = 0;
+        for (Map.Entry<String, byte[]> e : files.entrySet()) {
+            String rel = e.getKey();
+            info.totalBytes += e.getValue().length;
+            int slash = rel.lastIndexOf('/');
+            if (slash > 0) {
+                String[] parts = rel.substring(0, slash).split("/");
+                StringBuilder acc = new StringBuilder();
+                for (String part : parts) {
+                    if (acc.length() > 0) acc.append('/');
+                    acc.append(part);
+                    folders.add(acc.toString());
+                }
+            }
+            String base = rel.substring(slash + 1).toLowerCase();
+            if (base.equals("requirements.txt")) info.hasRequirements = true;
+            if (base.equals("package.json")) info.hasPackageJson = true;
+            if (base.equals(".env") || base.equals("env.properties")) info.hasEnv = true;
+            if (DbManager.isDbFileName(base)) info.databases.add(rel);
+            if (base.endsWith(".py")) py++;
+            else if (base.endsWith(".ts")) ts++;
+            else if (base.endsWith(".js") || base.endsWith(".mjs")
+                    || base.endsWith(".cjs")) js++;
+            else if (base.endsWith(".php")) php++;
+            else if (base.endsWith(".go")) go++;
+        }
+        info.folderCount = folders.size();
+        // Prefer root data.db, then data/data.db, then a single database
+        // at root or in data/ as the bot's main database.
+        info.databases.sort((a, b) -> {
+            int ra = dbRank(a), rb = dbRank(b);
+            return ra != rb ? Integer.compare(ra, rb)
+                    : a.compareToIgnoreCase(b);
+        });
+        for (String rel : info.databases) {
+            if (dbRank(rel) <= 2) { info.mainDatabase = rel; break; }
+        }
+        if (info.mainDatabase.isEmpty() && info.databases.size() == 1) {
+            info.mainDatabase = info.databases.get(0);
+        }
+        String pkg = textOf(files, "package.json");
+        String proc = textOf(files, "Procfile");
+        String entry = manifestEntry(pkg, proc);
+        if (entry.isEmpty() || !files.containsKey(entry)) {
+            entry = "";
+            for (String cand : ENTRY_CANDIDATES) {
+                if (files.containsKey(cand)) { entry = cand; break; }
+            }
+        }
+        if (entry.isEmpty()) {
+            // Shallowest code file wins.
+            int bestDepth = Integer.MAX_VALUE;
+            for (String rel : files.keySet()) {
+                String l = rel.toLowerCase();
+                if (!(l.endsWith(".py") || l.endsWith(".js") || l.endsWith(".ts")
+                        || l.endsWith(".php") || l.endsWith(".go")
+                        || l.endsWith(".jar"))) continue;
+                int depth = rel.split("/").length;
+                if (depth < bestDepth) { bestDepth = depth; entry = rel; }
+            }
+        }
+        info.entry = entry;
+        if (!entry.isEmpty()) info.language = languageForFile(entry);
+        else if (info.hasRequirements || py >= js + ts) info.language = "python";
+        else if (ts > 0 && ts >= js) info.language = "typescript";
+        else if (js > 0) info.language = "node";
+        else if (php > 0) info.language = "php";
+        else if (go > 0) info.language = "go";
+        StringBuilder scan = new StringBuilder();
+        scan.append(textOf(files, entry)).append('\n')
+                .append(textOf(files, "requirements.txt")).append('\n')
+                .append(pkg).append('\n').append(textOf(files, "README.md"));
+        info.platform = guessPlatform(scan.toString(), info.language);
+        return info;
+    }
+
+    private static String textOf(Map<String, byte[]> files, String rel) {
+        byte[] data = rel == null ? null : files.get(rel);
+        if (data == null) {
+            for (Map.Entry<String, byte[]> e : files.entrySet()) {
+                if (e.getKey().endsWith("/" + rel)) { data = e.getValue(); break; }
+            }
+        }
+        if (data == null) return "";
+        int len = Math.min(data.length, 65536);
+        return new String(data, 0, len, StandardCharsets.UTF_8);
+    }
+
     // ---- import / export --------------------------------------------------
 
-    /** Import .py/.js/.ts/.php/.go/.jar or .zip with a known entry file. */
-    public static Bot importBot(Context c, String displayName, InputStream in) throws Exception {
+    /** Analyse a .zip project without creating anything (for the summary). */
+    public static ZipImport analyzeZip(String displayName, byte[] zipBytes)
+            throws Exception {
+        ZipImport imp = new ZipImport();
+        imp.botName = displayName == null ? "Imported Bot"
+                : displayName.replaceAll("(?i)\\.zip$", "");
+        Map<String, byte[]> raw = new LinkedHashMap<>();
+        int skipped = 0;
+        ZipInputStream zip = new ZipInputStream(
+                new java.io.ByteArrayInputStream(zipBytes));
+        ZipEntry entry;
+        long total = 0;
+        int count = 0;
+        while ((entry = zip.getNextEntry()) != null) {
+            String name = entry.getName().replace('\\', '/');
+            if (entry.isDirectory()) continue;
+            if (++count > 5000) throw new Exception("Zip has too many files (5000 limit)");
+            // Zip-slip protection: reject absolute and parent-escaping paths.
+            if (name.startsWith("/") || name.contains("../")
+                    || name.endsWith("/..") || name.matches("^[A-Za-z]:.*")) {
+                throw new Exception("Zip contains an unsafe path: " + name);
+            }
+            String[] parts = name.split("/");
+            boolean skip = false;
+            for (String part : parts) if (isSkippedDir(part)) { skip = true; break; }
+            if (skip || name.endsWith(".DS_Store")) { skipped++; continue; }
+            byte[] data = readAll(zip, 20 * 1024 * 1024);
+            total += data.length;
+            if (total > 100L * 1024 * 1024) {
+                throw new Exception("Zip too large (100 MB uncompressed limit)");
+            }
+            raw.put(name, data);
+        }
+        zip.close();
+        if (raw.isEmpty()) throw new Exception("Zip is empty");
+        // Strip a single top-level wrapper folder (GitHub zip style).
+        String wrapper = null;
+        boolean allWrapped = true;
+        for (String k : raw.keySet()) {
+            int slash = k.indexOf('/');
+            if (slash <= 0) { allWrapped = false; break; }
+            String top = k.substring(0, slash);
+            if (wrapper == null) wrapper = top;
+            else if (!wrapper.equals(top)) { allWrapped = false; break; }
+        }
+        if (allWrapped && wrapper != null) {
+            for (Map.Entry<String, byte[]> e : raw.entrySet()) {
+                imp.files.put(e.getKey().substring(wrapper.length() + 1),
+                        e.getValue());
+            }
+            imp.info.wrapperStripped = true;
+            if (imp.botName.equalsIgnoreCase("Imported Bot")
+                    || imp.botName.isEmpty()) imp.botName = wrapper;
+        } else {
+            imp.files.putAll(raw);
+        }
+        ProjectInfo info = analyzeProject(imp.files);
+        info.skipped = skipped;
+        info.wrapperStripped = imp.info.wrapperStripped;
+        imp.info = info;
+        if (info.entry.isEmpty()) {
+            throw new Exception("No entry file detected in zip. Expected "
+                    + "main.py / bot.py / app.py, index.js / bot.js, "
+                    + "src/index.*, package.json main, or a Procfile.");
+        }
+        return imp;
+    }
+
+    /** Create a bot from an analysed zip, preserving the full structure. */
+    public static Bot importZip(Context c, ZipImport imp) throws Exception {
+        ProjectInfo info = imp.info;
+        Bot bot = create(c, imp.botName, info.platform, "imported",
+                info.language, "");
+        // Remove the placeholder entry create() wrote if the real entry
+        // has a different name, so detection stays accurate.
+        String placeholder = mainFileName(info.language);
+        if (!placeholder.equals(info.entry)) {
+            new File(bot.dir, placeholder).delete();
+        }
+        String envFromDotEnv = null;
+        for (Map.Entry<String, byte[]> e : imp.files.entrySet()) {
+            String rel = e.getKey();
+            if (rel.equals("bot.json")) continue; // LeafHost identity wins
+            File out = safeResolve(bot, rel);
+            if (out == null) continue;
+            if (out.getParentFile() != null) out.getParentFile().mkdirs();
+            try (FileOutputStream fos = new FileOutputStream(out)) {
+                fos.write(e.getValue());
+            }
+            if (rel.equals(".env")) {
+                envFromDotEnv = new String(e.getValue(), StandardCharsets.UTF_8);
+            }
+        }
+        // .env becomes the Env tab source (masked in logs, never uploaded).
+        if (envFromDotEnv != null
+                && !imp.files.containsKey("env.properties")) {
+            writeText(new File(bot.dir, "env.properties"),
+                    "# Imported from .env in your zip. Values are masked in logs.\n"
+                            + envFromDotEnv);
+        }
+        setEntry(c, bot, info.entry);
+        // A database inside the zip becomes the bot's main data.db when
+        // chosen (validated first; an invalid file stays a plain file).
+        if (imp.useDatabaseAsMain && !info.mainDatabase.isEmpty()
+                && !info.mainDatabase.equals("data.db")) {
+            byte[] dbBytes = imp.files.get(info.mainDatabase);
+            if (dbBytes != null && DbManager.hasSqliteHeader(dbBytes)) {
+                File tmp = new File(bot.dir, ".import-db.tmp");
+                try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                    fos.write(dbBytes);
+                }
+                try {
+                    DbManager.inspect(tmp);
+                    DbManager.copyFile(tmp, bot.dbFile());
+                } catch (Exception ignored) {
+                    // Not a healthy SQLite file: keep it as a plain file
+                    // and fall through to a fresh data.db below.
+                    new File(bot.dir, "data.db").delete();
+                } finally {
+                    tmp.delete();
+                }
+            }
+        }
+        if (!new File(bot.dir, "data.db").isFile()) ensureDb(bot.dir);
+        return get(c, bot.id);
+    }
+
+    /** Import .py/.js/.ts/.php/.go/.jar or a structured .zip project. */
+    public static Bot importBot(Context c, String displayName, InputStream in)
+            throws Exception {
         String lower = displayName == null ? "" : displayName.toLowerCase();
         if (lower.endsWith(".zip")) {
-            Map<String, byte[]> files = new LinkedHashMap<>();
-            ZipInputStream zip = new ZipInputStream(in);
-            ZipEntry entry;
-            long total = 0;
-            while ((entry = zip.getNextEntry()) != null) {
-                String name = entry.getName().replace('\\', '/');
-                if (entry.isDirectory() || name.contains("..") || name.startsWith("/")) continue;
-                if (name.contains("node_modules/")) continue; // keep imports lite
-                if (name.contains(".leafhost-packages/")) continue; // reinstall via pip
-                byte[] data = readAll(zip, 20 * 1024 * 1024);
-                total += data.length;
-                if (total > 50L * 1024 * 1024) throw new Exception("Zip too large (50 MB limit)");
-                files.put(name, data);
-            }
-            String[] entries = {"main.py", "index.ts", "index.js", "main.php", "main.go", "bot.jar"};
-            String mainKey = null;
-            for (String want : entries) {
-                for (String k : files.keySet()) {
-                    if (k.equals(want) || k.endsWith("/" + want)) { mainKey = k; break; }
-                }
-                if (mainKey != null) break;
-            }
-            if (mainKey == null) {
-                for (String k : files.keySet()) {
-                    if (k.equals("package.json") || k.endsWith("/package.json")) { mainKey = k; break; }
-                }
-            }
-            if (mainKey == null) throw new Exception("Zip has no main.py / index.js / index.ts / main.php / main.go / bot.jar");
-            String base = mainKey.substring(mainKey.lastIndexOf('/') + 1);
-            String prefix = mainKey.substring(0, mainKey.length() - base.length());
-            String language = base.equals("package.json") ? "node" : languageForFile(base);
-            String code = "java".equals(language) ? ""
-                    : new String(files.get(mainKey), StandardCharsets.UTF_8);
-            String botName = displayName.replaceAll("(?i)\\.zip$", "");
-            Bot bot = create(c, botName, guessPlatform(code, language), "imported", language, code);
-            for (Map.Entry<String, byte[]> e : files.entrySet()) {
-                String rel = e.getKey().startsWith(prefix)
-                        ? e.getKey().substring(prefix.length()) : e.getKey();
-                if (rel.isEmpty() || rel.equals("bot.json") || rel.contains("..")) continue;
-                if (rel.equals(base) && !"java".equals(language) && !base.equals("package.json")) continue;
-                File out = new File(bot.dir, rel);
-                if (!out.getCanonicalPath().startsWith(bot.dir.getCanonicalPath())) continue;
-                if (out.getParentFile() != null) out.getParentFile().mkdirs();
-                FileOutputStream fos = new FileOutputStream(out);
-                fos.write(e.getValue());
-                fos.close();
-            }
-            // package.json main may point elsewhere; supervisor resolves it.
-            return bot;
+            byte[] bytes = readAll(in, 100 * 1024 * 1024);
+            return importZip(c, analyzeZip(displayName, bytes));
         }
         String language = languageForFile(lower);
         String botName = displayName == null ? "Imported Bot"
@@ -307,37 +690,145 @@ public final class BotStore {
 
     private static String guessPlatform(String code, String language) {
         String s = code == null ? "" : code.toLowerCase();
-        if (s.contains("api.telegram.org") || s.contains("telegram")) return "Telegram";
+        if (s.contains("api.telegram.org") || s.contains("telegram")
+                || s.contains("telegraf") || s.contains("aiogram")
+                || s.contains("pyrogram") || s.contains("telethon")) return "Telegram";
         if (s.contains("discord")) return "Discord";
         return "Custom";
     }
 
+    /** Persist the chosen entry file (and its language) in bot.json. */
+    public static void setEntry(Context c, Bot bot, String rel) throws Exception {
+        File meta = new File(bot.dir, "bot.json");
+        JSONObject j = new JSONObject(readText(meta));
+        j.put("entry", rel);
+        j.put("language", languageForFile(rel));
+        writeText(meta, j.toString(2));
+        bot.entry = rel;
+        bot.language = languageForFile(rel);
+    }
+
+    // ---- file manager helpers ----------------------------------------------
+
+    /** Resolve a project-relative path, or null if it escapes the bot dir. */
+    public static File safeResolve(Bot bot, String rel) {
+        try {
+            String clean = cleanRel(rel);
+            if (clean.isEmpty() || clean.contains("../")
+                    || clean.endsWith("/..")) return null;
+            File out = new File(bot.dir, clean);
+            String root = bot.dir.getCanonicalPath();
+            String path = out.getCanonicalPath();
+            return (path.equals(root) || path.startsWith(root + File.separator))
+                    ? out : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static String relPath(Bot bot, File f) {
+        return bot.dir.toURI().relativize(f.toURI()).getPath();
+    }
+
+    public static boolean isTextFile(File f) {
+        String n = f.getName().toLowerCase();
+        String[] ext = {".py", ".js", ".mjs", ".cjs", ".ts", ".json", ".txt",
+                ".md", ".env", ".properties", ".yml", ".yaml", ".toml", ".ini",
+                ".cfg", ".php", ".go", ".html", ".css", ".xml", ".csv", ".sh",
+                ".gitignore", ".gitkeep"};
+        for (String e : ext) if (n.endsWith(e)) return true;
+        return n.equals("procfile") || n.equals("dockerfile")
+                || n.equals("requirements.txt") || n.equals(".env");
+    }
+
+    public static void deletePath(File f) { deleteRec(f); }
+
+    // ---- export -------------------------------------------------------------
+
     public static void exportZip(Bot b, OutputStream out) throws Exception {
+        exportZip(b, out, false, false);
+    }
+
+    /** Export preserving structure. Env secrets and data.db are excluded
+     *  unless explicitly included; installed packages never export. */
+    public static void exportZip(Bot b, OutputStream out,
+                                 boolean includeEnv, boolean includeDb)
+            throws Exception {
         ZipOutputStream zip = new ZipOutputStream(out);
-        zipDir(zip, b.dir, "");
+        zipDir(zip, b.dir, "", includeEnv, includeDb);
         zip.close();
     }
 
-    private static void zipDir(ZipOutputStream zip, File dir, String prefix) throws Exception {
+    private static void zipDir(ZipOutputStream zip, File dir, String prefix,
+                               boolean includeEnv, boolean includeDb)
+            throws Exception {
         File[] kids = dir.listFiles();
         if (kids == null) return;
         for (File k : kids) {
+            String rel = prefix + k.getName();
             if (k.isDirectory()) {
-                if (PipInstaller.PACKAGES_DIR.equals(k.getName())
-                        || "node_modules".equals(k.getName())
-                        || "libs".equals(k.getName())
-                        || ".dex-opt".equals(k.getName())) continue;
-                zipDir(zip, k, prefix + k.getName() + "/");
-            } else if (!k.getName().equals("logs.txt") && !k.getName().equals("logs.1.txt")) {
-                zip.putNextEntry(new ZipEntry(prefix + k.getName()));
-                FileInputStream fis = new FileInputStream(k);
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = fis.read(buf)) > 0) zip.write(buf, 0, n);
-                fis.close();
+                if (isSkippedDir(k.getName()) || "libs".equals(k.getName())) continue;
+                zipDir(zip, k, rel + "/", includeEnv, includeDb);
+            } else {
+                String n = k.getName();
+                if (n.equals("logs.txt") || n.equals("logs.1.txt")
+                        || n.equals(".stop")) continue;
+                if (!includeEnv && (n.equals("env.properties")
+                        || n.equals(".env"))) continue;
+                if (!includeDb && (n.equals("data.db")
+                        || n.equals("data.db-journal"))) continue;
+                zip.putNextEntry(new ZipEntry(rel));
+                try (FileInputStream fis = new FileInputStream(k)) {
+                    byte[] buf = new byte[8192];
+                    int n2;
+                    while ((n2 = fis.read(buf)) > 0) zip.write(buf, 0, n2);
+                }
                 zip.closeEntry();
             }
         }
+    }
+
+    /** Structured starter folders for wizard-created bots. */
+    public static void addStructuredTemplate(Bot bot) {
+        try {
+            new File(bot.dir, "data").mkdirs();
+            writeText(new File(bot.dir, "data/.gitkeep"), "");
+            if ("python".equals(bot.language)) {
+                new File(bot.dir, "handlers").mkdirs();
+                new File(bot.dir, "utils").mkdirs();
+                writeText(new File(bot.dir, "handlers/__init__.py"),
+                        "# Put command/message handlers in this package.\n"
+                        + "# Example: from handlers.start import start_handler\n");
+                writeText(new File(bot.dir, "handlers/start.py"),
+                        "# Example handler module. Import it from main.py.\n"
+                        + "WELCOME = 'Welcome. This bot runs locally with LeafHost.'\n");
+                writeText(new File(bot.dir, "utils/__init__.py"), "");
+                writeText(new File(bot.dir, "utils/text.py"),
+                        "# Shared helpers live here.\n"
+                        + "def clean(text):\n    return (text or '').strip()\n");
+                if (!new File(bot.dir, "requirements.txt").exists()) {
+                    writeText(new File(bot.dir, "requirements.txt"),
+                            "# Add pip packages here, then install from the Pkgs tab.\n");
+                }
+            } else if ("node".equals(bot.language)
+                    || "typescript".equals(bot.language)) {
+                boolean ts = "typescript".equals(bot.language);
+                new File(bot.dir, "src/commands").mkdirs();
+                new File(bot.dir, "src/utils").mkdirs();
+                writeText(new File(bot.dir, "src/commands/hello." + (ts ? "ts" : "js")),
+                        "// Example command module. Require it from the entry file.\n"
+                        + "module.exports = { text: 'Hello from LeafHost.' };\n");
+                writeText(new File(bot.dir, "src/utils/text." + (ts ? "ts" : "js")),
+                        "// Shared helpers live here.\n"
+                        + "module.exports = { clean: (s) => String(s || '').trim() };\n");
+                if (!new File(bot.dir, "package.json").exists()) {
+                    writeText(new File(bot.dir, "package.json"),
+                            "{\n  \"name\": \"leafhost-bot\",\n  \"private\": true,\n"
+                            + "  \"main\": \"" + bot.entry + "\",\n"
+                            + "  \"scripts\": { \"start\": \"node " + bot.entry + "\" }\n}\n");
+                }
+            }
+        } catch (Exception ignored) {}
     }
 
     // ---- io helpers -------------------------------------------------------

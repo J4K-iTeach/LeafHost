@@ -99,8 +99,8 @@ def stop_bot(bot_id):
     return False
 
 
-def start_bot(bot_id, folder, env_json, callback):
-    """Start main.py from folder. Returns True if a thread was started."""
+def start_bot(bot_id, folder, env_json, callback, entry="main.py"):
+    """Start the entry file inside a structured bot project folder."""
     _install_router()
     with _lock:
         existing = _bots.get(bot_id)
@@ -109,7 +109,7 @@ def start_bot(bot_id, folder, env_json, callback):
         stop_event = threading.Event()
         thread = threading.Thread(
             target=_run,
-            args=(bot_id, folder, env_json, callback, stop_event),
+            args=(bot_id, folder, env_json, callback, stop_event, entry),
             name="leafhost-" + bot_id,
             daemon=True,
         )
@@ -118,7 +118,7 @@ def start_bot(bot_id, folder, env_json, callback):
     return True
 
 
-def _run(bot_id, folder, env_json, callback, stop_event):
+def _run(bot_id, folder, env_json, callback, stop_event, entry="main.py"):
     _thread_bot[threading.get_ident()] = (bot_id, callback)
     error = ""
     try:
@@ -136,24 +136,58 @@ def _run(bot_id, folder, env_json, callback, stop_event):
         # pip-installed packages for this bot (Packages tab), then the
         # bot folder itself first so local modules win.
         packages_dir = os.path.join(folder, ".leafhost-packages")
-        if os.path.isdir(packages_dir) and packages_dir not in sys.path:
+        # Remove other bots' package folders so imports resolve to this
+        # bot's installed packages, then put this bot first: entry dir,
+        # project folder, pip packages, then bundled site-packages.
+        sys.path[:] = [p for p in sys.path
+                       if os.path.basename(p.rstrip("/")) != ".leafhost-packages"
+                       and p != folder]
+        entry_path = os.path.join(folder, entry or "main.py")
+        entry_dir = os.path.dirname(entry_path)
+        if os.path.isdir(packages_dir):
             sys.path.insert(0, packages_dir)
-        if folder not in sys.path:
-            sys.path.insert(0, folder)
+            # Process .pth files like site-packages does (namespace pkgs).
+            try:
+                for name in sorted(os.listdir(packages_dir)):
+                    if name.endswith(".pth"):
+                        with open(os.path.join(packages_dir, name)) as fh:
+                            for line in fh:
+                                line = line.strip()
+                                if line and not line.startswith("#") \
+                                        and not line.startswith("import "):
+                                    extra = os.path.join(packages_dir, line)
+                                    if os.path.isdir(extra) and extra not in sys.path:
+                                        sys.path.insert(0, extra)
+            except Exception:
+                pass
+        sys.path.insert(0, folder)
+        if entry_dir and entry_dir != folder:
+            sys.path.insert(0, entry_dir)
+        # Working directory is the project root so relative data paths
+        # (data.db, data/, assets) resolve inside the structured project.
+        # Note: cwd is process-wide in the shared interpreter; bots should
+        # prefer LEAFHOST_BOT_DIR for absolute paths.
+        try:
+            os.chdir(folder)
+        except Exception:
+            pass
         try:
             import importlib
             importlib.invalidate_caches()
         except Exception:
             pass
-        main_py = os.path.join(folder, "main.py")
+        main_py = entry_path
         if not os.path.isfile(main_py):
-            raise FileNotFoundError("main.py not found in bot folder")
+            raise FileNotFoundError(
+                "Entry file not found: " + str(entry)
+                + " (choose another entry in bot Overview)")
         init_globals = {
             "LEAFHOST_STOP": stop_event,
             "LEAFHOST_BOT_DIR": folder,
             "BOT_ENV": env,
+            "LEAFHOST_ENTRY": entry,
         }
-        _emit(callback, bot_id, "INFO", "Bot started (Python " + sys.version.split()[0] + ")")
+        _emit(callback, bot_id, "INFO", "Bot started (Python " + sys.version.split()[0] + ", entry " + str(entry) + ")")
         runpy.run_path(main_py, init_globals=init_globals, run_name="__main__")
         if stop_event.is_set():
             _emit(callback, bot_id, "WARN", "Bot stopped")

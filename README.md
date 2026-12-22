@@ -9,7 +9,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Android-8%2B%20(API%2026)-green" alt="Android 8+ (API 26)">
   <img src="https://img.shields.io/badge/ABI-arm64--v8a-lightgrey" alt="arm64-v8a only">
-  <img src="https://img.shields.io/badge/version-0.3.5%20BETA-orange" alt="Version 0.3.5 BETA">
+  <img src="https://img.shields.io/badge/version-0.3.9%20BETA-orange" alt="Version 0.3.9 BETA">
 </p>
 
 <p align="center"><strong>Run Telegram and Discord bots on your own phone — no cloud hosting bill, no login.</strong></p>
@@ -21,7 +21,7 @@ install packages in-app, press **Start**, and watch live logs — all on the
 phone in your hand.
 
 > [!WARNING]
-> **BETA — V0.3.5**
+> **BETA — V0.3.9**
 >
 > - LeafHost is in beta. Expect rough edges and please report bugs with your
 >   device model, Android version and the bot's log output.
@@ -66,16 +66,57 @@ hosting.
 | Dashboard | Real RAM / storage / battery readings, running-bot count, live-log preview |
 | My Bots | Real bot avatars, RUNNING/STOPPED status with uptime, start / stop / restart, search and sort, per-bot storage usage |
 | Templates | Telegram, Discord, Echo and Blank templates in Python and Node.js, plus a Telegram TypeScript template — stdlib/`fetch` only, no packages needed to start |
-| Import / export | Import `.py`, `.js`, `.ts`, `.php`, `.go`, `.jar` or `.zip` (with entry-file detection, including `package.json`); duplicate, delete and export a bot as `.zip` |
+| Import / export | Import `.py`, `.js`, `.ts`, `.php`, `.go`, `.jar` or a structured `.zip` project (full folder tree preserved, entry detected from `main.py`/`bot.py`/`src/index.js`/`package.json`/`Procfile`); file-manager tree with create/rename/delete/edit/upload; export `.zip` preserving structure (env + database optional) |
 | Code editor | Edit the bot's main file in-app, then Save or Save + Restart |
 | Env editor | `KEY=VALUE` secrets editor in app-private storage; values are masked in logs |
 | Live logs | Per-bot and All views, timestamps, coloured INFO/OK/MSG/DB/WARN/ERROR levels, auto-scroll, pause, search, copy, share, clear, capped buffer with file rotation |
-| Local database | Per-bot SQLite database, table list with row counts, read-only SELECT console, export `.db` |
+| Local database | Per-bot SQLite database (`data.db`), table list with row counts, read-only SELECT console, **import** `.db` / `.sqlite` / `.sqlite3` (header + integrity validated, preview, auto-backup of previous, last 3 kept, restore) or `.sql` dump (one transaction), keep extra databases under their own name or in `data/`, export `<bot>-data.db` (WAL checkpointed) |
 | Runtime stability | Foreground service, cooperative stop, crash capture, auto-restart with backoff, scheduled restart, log-flood resource guard, 24/7 desired-state resume (swipe-close, update, reboot), watchdog, keep-awake and auto-start on by default, force-restart engine |
 | Backup | Auto/manual backup of bot code and manifests to a folder you choose (Storage Access Framework, persisted permission). The backup **survives uninstall** and restore is offered on reinstall. Env secrets are excluded by default, and a factory reset wipes the backup folder too |
 | Permissions onboarding | Guided setup for notifications, battery **unrestricted**, foreground service, backup folder and boot auto-start, each with live status and an Allow action |
 | No login | No account, no password. A copyable LeafHost ID (device identity) lives in Settings |
 | Settings | Dark/light theme with the same layout, update checker, About, Privacy / Terms / Acceptable Use, first-run consent |
+
+### Structured .zip projects
+
+A bot does not have to be a single file. Import a `.zip` and LeafHost
+preserves the whole folder structure, for example:
+
+```text
+my-bot.zip
+  main.py            (or src/index.js)
+  handlers/
+    __init__.py
+    start.py
+  utils/
+    text.py
+  data/
+  requirements.txt   (or package.json)
+  .env
+```
+
+- A single top-level wrapper folder (GitHub-style zips) is removed.
+- Entry detection: `Procfile`, `package.json` `main`/`scripts.start`,
+  `main.py` / `bot.py` / `app.py` / `run.py`, `index.js` / `bot.js`,
+  `src/index.*` and similar. The entry file can be changed any time in
+  bot **Overview > Entry file**.
+- The bot runs with the project root as its working directory, so
+  `from handlers.start import ...`, `require('./src/commands/hello')`
+  and relative `data/` paths work as they do on a computer.
+- Before creating, an import summary shows file/folder counts, detected
+  platform, language and entry, and whether `requirements.txt`,
+  `package.json` and `.env` were found. A `.env` is imported into the
+  Env tab (values masked in logs, never uploaded).
+- Generated folders (`node_modules`, `.git`, `__pycache__`, virtualenvs)
+  are skipped on import; reinstall packages from the **Pkgs** tab.
+  Zip-slip paths are rejected; limits are 5,000 files / 100 MB.
+- A database inside the zip (`data.db`, `data/data.db`, or another
+  `.db` / `.sqlite` / `.sqlite3` at the root or in `data/`) is detected
+  in the import summary and can become the bot's main database.
+- **Export .zip** preserves the structure. Env secrets and `data.db`
+  are excluded unless you explicitly include them.
+- Wizard-created Telegram/Discord Python and Node/TypeScript bots start
+  with `handlers/` or `src/commands/`, `utils/` and `data/` folders.
 
 ## Languages
 
@@ -94,7 +135,7 @@ Each bot has a **Pkgs** tab with an in-app installer for its language:
 
 | Ecosystem | Source | Verification | Notes |
 |---|---|---|---|
-| Python — pip | PyPI | SHA-256 checked against PyPI metadata | Quick-install chips, any pure-Python package (`name`, `name==1.2.3`, `name>=1.0`), `requirements.txt` install, installed list and uninstall; packages land in the bot's `.leafhost-packages/` on `sys.path` |
+| Python — pip | PyPI | SHA-256 checked against PyPI metadata | Quick-install chips, any pure-Python package (`name`, `name==1.2.3`, `name>=1.0`, extras, pure-Python source packages when no wheel exists), `requirements.txt` install, installed list and uninstall; packages land in the bot's `.leafhost-packages/` on `sys.path` |
 | Node / TypeScript — npm | npm registry | Registry integrity hash verified | Quick chips (telegraf, discord.js, axios, ws, dotenv, node-telegram-bot-api), `name@range` semver, **recursive dependencies**, one-tap `package.json` install, uninstall |
 | Java — Maven | Maven Central | SHA-1 verified | `group:artifact:version` jars into `libs/`; dex jars join the classpath, plain JVM jars are flagged as needing `d8` |
 | PHP — Composer / Go modules | — | — | Detection and a clear runtime-module-coming state in the same Pkgs tab until those runtimes land; nothing is silently faked |

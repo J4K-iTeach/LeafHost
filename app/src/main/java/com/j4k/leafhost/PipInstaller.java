@@ -4,6 +4,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -11,7 +12,9 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -26,6 +29,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -33,15 +37,15 @@ import java.util.zip.ZipInputStream;
  * Runtime pip installer for Python bots.
  *
  * Chaquopy has no real runtime pip, so LeafHost installs pure-Python
- * wheels directly from PyPI: resolve name/version, download the
- * py3-none-any wheel, verify its SHA-256 against PyPI metadata, extract
- * safely into the bot's .leafhost-packages/ folder (added to sys.path by
- * runner.py), and record what was installed for list/uninstall.
+ * packages directly from PyPI: resolve name/version, download a
+ * py3-none-any wheel (or a pure-Python sdist when no wheel exists, e.g.
+ * pyaes), verify SHA-256 against PyPI metadata, extract safely into the
+ * bot's .leafhost-packages/ folder (added to sys.path by runner.py),
+ * and record what was installed for list/uninstall.
  *
- * Packages that only ship native/platform wheels cannot be installed at
- * runtime on Android; those must be bundled at build time (see the
- * chaquopy pip block in app/build.gradle.kts) and this installer says so
- * clearly instead of faking success.
+ * Native-only packages (manylinux/win/mac wheels, C extensions) cannot
+ * be installed at runtime on Android; they must be bundled at build
+ * time and this installer says exactly that, naming the package.
  */
 public final class PipInstaller {
     private PipInstaller() {}
@@ -53,9 +57,11 @@ public final class PipInstaller {
     public static final String PACKAGES_DIR = ".leafhost-packages";
     private static final String RECORD = ".leafhost-installed.json";
     private static final long MAX_WHEEL_BYTES = 60L * 1024 * 1024;
+    private static final long MAX_JSON_BYTES = 40L * 1024 * 1024;
     private static final long MAX_EXTRACT_BYTES = 250L * 1024 * 1024;
     private static final int MAX_FILES = 12000;
     private static final int MAX_CANDIDATES = 40;
+    private static final Object INSTALL_LOCK = new Object();
 
     /** Packages bundled into the APK at build time (cannot uninstall). */
     public static final String[] BUNDLED = {
@@ -63,14 +69,39 @@ public final class PipInstaller {
             "beautifulsoup4", "python-dotenv", "schedule"
     };
 
+    /**
+     * Bundled packages plus their build-time dependencies (Chaquopy pip
+     * installed them into the APK). Skipping these as dependencies is
+     * essential: reinstalling e.g. aiohttp at runtime shadows the
+     * bundled native build with a pure-Python copy and can break bots.
+     */
+    private static final Set<String> BUNDLED_ALL = new HashSet<>();
+    static {
+        for (String b : BUNDLED) BUNDLED_ALL.add(b);
+        String[] deps = {
+                // requests
+                "certifi", "idna", "urllib3", "charset-normalizer",
+                // httpx
+                "anyio", "httpcore", "h11", "sniffio",
+                // aiohttp
+                "aiohappyeyeballs", "aiosignal", "attrs", "frozenlist",
+                "multidict", "propcache", "yarl", "async-timeout",
+                // beautifulsoup4
+                "soupsieve", "typing-extensions",
+                // python-telegram-bot / misc stdlib-adjacent
+                "typing_extensions"
+        };
+        for (String d : deps) BUNDLED_ALL.add(normalize(d));
+    }
+
     /** Native deps that are optional in practice; skipped with a warning. */
     private static final Set<String> SKIP_NATIVE_OPTIONAL = new HashSet<>();
     static {
-        // discord.py voice-only helper; text bots work without it.
-        SKIP_NATIVE_OPTIONAL.add("audioop-lts");
-        // Optional speedups; pure-Python fallbacks exist.
-        SKIP_NATIVE_OPTIONAL.add("cryptg");
-        SKIP_NATIVE_OPTIONAL.add("tgcrypto");
+        SKIP_NATIVE_OPTIONAL.add("audioop-lts"); // discord.py voice helper
+        SKIP_NATIVE_OPTIONAL.add("cryptg");      // telethon speedup
+        SKIP_NATIVE_OPTIONAL.add("tgcrypto");    // pyrogram speedup
+        SKIP_NATIVE_OPTIONAL.add("uvloop");      // optional event loop
+        SKIP_NATIVE_OPTIONAL.add("orjson");      // optional speed JSON
     }
 
     public static File packagesDir(File botDir) {
@@ -78,9 +109,7 @@ public final class PipInstaller {
     }
 
     public static boolean isBundled(String name) {
-        String n = normalize(name);
-        for (String b : BUNDLED) if (normalize(b).equals(n)) return true;
-        return false;
+        return BUNDLED_ALL.contains(normalize(name));
     }
 
     public static String normalize(String name) {
@@ -106,66 +135,124 @@ public final class PipInstaller {
     private static JSONObject readRecord(File botDir) throws Exception {
         File f = new File(packagesDir(botDir), RECORD);
         if (!f.isFile()) return new JSONObject();
-        try (FileInputStream in = new FileInputStream(f)) {
-            ByteArrayOutputStream buf = new ByteArrayOutputStream();
-            byte[] b = new byte[8192]; int n;
-            while ((n = in.read(b)) > 0) buf.write(b, 0, n);
-            return new JSONObject(new String(buf.toByteArray(), StandardCharsets.UTF_8));
-        }
+        return new JSONObject(new String(readAll(f), StandardCharsets.UTF_8));
     }
 
     private static void writeRecord(File botDir, JSONObject rec) throws Exception {
         File dir = packagesDir(botDir);
         if (!dir.exists()) dir.mkdirs();
-        try (FileOutputStream out = new FileOutputStream(new File(dir, RECORD))) {
+        File tmp = new File(dir, RECORD + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(rec.toString(2).getBytes(StandardCharsets.UTF_8));
+        }
+        File target = new File(dir, RECORD);
+        if (!tmp.renameTo(target)) {
+            try (FileOutputStream out = new FileOutputStream(target)) {
+                out.write(rec.toString(2).getBytes(StandardCharsets.UTF_8));
+            }
+            tmp.delete();
+        }
+    }
+
+    /** Installed record is only trusted when its files are still present. */
+    private static String installedVersion(File botDir, String name) {
+        try {
+            JSONObject entry = readRecord(botDir).optJSONObject(name);
+            if (entry == null) return null;
+            JSONArray files = entry.optJSONArray("files");
+            if (files == null || files.length() == 0) return null;
+            int present = 0;
+            for (int i = 0; i < files.length(); i++) {
+                if (new File(packagesDir(botDir), files.optString(i, "")).isFile()) present++;
+            }
+            if (present == 0) return null;
+            return entry.optString("version", "?");
+        } catch (Exception e) {
+            return null;
         }
     }
 
     // ------------------------------------------------------------- install
 
-    /** Install one requirement spec, e.g. "requests", "httpx==0.27.2", "aiogram>=3". */
+    /** Install one requirement spec, e.g. "requests", "httpx==0.27.2", "discord.py". */
     public static void install(File botDir, String spec, Progress progress) throws Exception {
-        Set<String> visiting = new HashSet<>();
-        installOne(botDir, spec.trim(), new HashSet<>(), visiting, progress, 0);
+        synchronized (INSTALL_LOCK) {
+            installOne(botDir, spec.trim(), new HashSet<>(), new HashSet<>(), progress, 0);
+        }
     }
 
     /** Install every line of requirements.txt in the bot folder. */
     public static int installRequirements(File botDir, Progress progress) throws Exception {
-        File req = new File(botDir, "requirements.txt");
-        if (!req.isFile()) throw new Exception("No requirements.txt in this bot folder");
+        synchronized (INSTALL_LOCK) {
+            File req = new File(botDir, "requirements.txt");
+            if (!req.isFile()) throw new Exception("No requirements.txt in this bot folder");
+            int count = installRequirementsFile(botDir, req, progress, new HashSet<>());
+            File dir = packagesDir(botDir);
+            if (!dir.exists()) dir.mkdirs();
+            try (FileOutputStream out = new FileOutputStream(new File(dir, ".requirements.sha256"))) {
+                out.write(sha256Hex(readAll(req)).getBytes(StandardCharsets.UTF_8));
+            }
+            return count;
+        }
+    }
+
+    private static int installRequirementsFile(File botDir, File req, Progress progress,
+                                               Set<String> seenFiles) throws Exception {
+        if (!seenFiles.add(req.getCanonicalPath())) return 0;
         int count = 0;
+        List<String> lines = new ArrayList<>();
         try (BufferedReader r = new BufferedReader(new InputStreamReader(
                 new FileInputStream(req), StandardCharsets.UTF_8))) {
             String line;
+            StringBuilder pending = new StringBuilder();
             while ((line = r.readLine()) != null) {
                 String s = line.trim();
-                if (s.isEmpty() || s.startsWith("#")) continue;
-                int hash = s.indexOf(" #");
-                if (hash > 0) s = s.substring(0, hash).trim();
-                if (s.startsWith("-")) {
-                    progress.onProgress("WARN", "pip: skipping unsupported requirements line: " + s);
+                if (s.endsWith("\\")) { // line continuation (incl. --hash lines)
+                    pending.append(s, 0, s.length() - 1).append(' ');
                     continue;
                 }
-                int semi = s.indexOf(';');
-                if (semi > 0) {
-                    if (!markerApplies(s.substring(semi + 1), new HashSet<>())) {
-                        progress.onProgress("INFO", "pip: skipping (marker): " + s);
-                        continue;
-                    }
-                    s = s.substring(0, semi).trim();
-                }
-                progress.onProgress("INFO", "pip: installing " + s + " (requirements.txt)");
-                install(botDir, s, progress);
-                count++;
+                pending.append(s);
+                lines.add(pending.toString().trim());
+                pending.setLength(0);
             }
+            if (pending.length() > 0) lines.add(pending.toString().trim());
         }
-        // Remember the requirements hash so BotEngine can tell whether
-        // requirements changed since the last install.
-        File dir = packagesDir(botDir);
-        if (!dir.exists()) dir.mkdirs();
-        try (FileOutputStream out = new FileOutputStream(new File(dir, ".requirements.sha256"))) {
-            out.write(sha256Hex(readAll(req)).getBytes(StandardCharsets.UTF_8));
+        for (String raw : lines) {
+            String s = raw;
+            if (s.isEmpty() || s.startsWith("#")) continue;
+            int hash = s.indexOf(" #");
+            if (hash > 0) s = s.substring(0, hash).trim();
+            s = s.replaceAll("\\s+--hash=\\S+", "").trim();
+            if (s.startsWith("-r ") || s.startsWith("--requirement ")) {
+                String rel = s.substring(s.indexOf(' ') + 1).trim();
+                File sub = new File(req.getParentFile(), rel);
+                if (sub.isFile()) {
+                    progress.onProgress("INFO", "pip: reading " + rel);
+                    count += installRequirementsFile(botDir, sub, progress, seenFiles);
+                } else {
+                    progress.onProgress("WARN", "pip: skipping missing requirements file: " + rel);
+                }
+                continue;
+            }
+            if (s.startsWith("-")) {
+                progress.onProgress("WARN", "pip: skipping unsupported requirements line: " + s);
+                continue;
+            }
+            if (s.contains("://") || s.startsWith("git+") || s.contains(" @ ")) {
+                progress.onProgress("WARN", "pip: skipping URL requirement (install by name from PyPI instead): " + s);
+                continue;
+            }
+            int semi = s.indexOf(';');
+            if (semi > 0) {
+                if (!markerApplies(s.substring(semi + 1), new HashSet<>())) {
+                    progress.onProgress("INFO", "pip: skipping (environment marker): " + s);
+                    continue;
+                }
+                s = s.substring(0, semi).trim();
+            }
+            progress.onProgress("INFO", "pip: installing " + s + " (requirements.txt)");
+            installOne(botDir, s, new HashSet<>(), new HashSet<>(), progress, 0);
+            count++;
         }
         return count;
     }
@@ -187,89 +274,167 @@ public final class PipInstaller {
             "^([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9._-]*[A-Za-z0-9])(\\[([^\\]]+)\\])?\\s*(.*)$");
 
     private static void installOne(File botDir, String spec, Set<String> extras,
-                                   Set<String> visiting, Progress progress, int depth) throws Exception {
-        if (depth > 12) throw new Exception("pip: dependency chain too deep at " + spec);
-        Matcher m = SPEC.matcher(spec.trim());
+                                   Set<String> stack, Progress progress, int depth) throws Exception {
+        if (depth > 16) throw new Exception("pip: dependency chain too deep at " + spec);
+        String clean = spec.trim();
+        int semi = clean.indexOf(';');
+        if (semi > 0) clean = clean.substring(0, semi).trim();
+        if (clean.contains(" @ ") || clean.contains("://")) {
+            throw new Exception("pip: URL requirements are not supported (" + spec
+                    + "). Install the package by its PyPI name instead.");
+        }
+        Matcher m = SPEC.matcher(clean);
         if (!m.matches()) throw new Exception("pip: cannot parse requirement: " + spec);
         String name = normalize(m.group(1));
         Set<String> wantExtras = new HashSet<>(extras);
         if (m.group(3) != null) {
-            for (String e : m.group(3).split(",")) wantExtras.add(e.trim().toLowerCase(Locale.US));
+            for (String e : m.group(3).split(",")) {
+                wantExtras.add(normalize(e.trim()));
+            }
         }
         String versionSpec = m.group(4) == null ? "" : m.group(4).trim();
         if (versionSpec.startsWith("(") && versionSpec.endsWith(")")) {
             versionSpec = versionSpec.substring(1, versionSpec.length() - 1).trim();
         }
 
-        if (isBundled(name) && depth == 0) {
+        // Bundled packages (and their bundled deps) are skipped at ANY
+        // depth. Reinstalling them at runtime shadows the APK build.
+        if (isBundled(name)) {
             progress.onProgress("OK", "pip: " + name + " is already bundled in LeafHost, no install needed");
             return;
         }
-        String already = installed(botDir).get(name);
+        if (depth > 0 && SKIP_NATIVE_OPTIONAL.contains(name)) {
+            progress.onProgress("WARN", "pip: skipping optional native package " + name
+                    + " (the related optional feature is unavailable)");
+            return;
+        }
+        String already = installedVersion(botDir, name);
         if (already != null && satisfies(already, versionSpec)) {
             progress.onProgress("INFO", "pip: " + name + " " + already + " already installed");
+            if (!wantExtras.isEmpty()) {
+                // Extras may add dependencies that were not installed before.
+                installDeps(botDir, name, already, wantExtras, stack, progress, depth);
+            }
             return;
         }
-        if (!visiting.add(name)) {
-            progress.onProgress("INFO", "pip: " + name + " already in this install run, skipping");
+        if (stack.contains(name)) {
+            progress.onProgress("INFO", "pip: " + name + " is already being installed (dependency cycle), skipping");
             return;
         }
+        stack.add(name);
+        try {
+            doInstall(botDir, name, spec, versionSpec, wantExtras, stack, progress, depth);
+        } finally {
+            stack.remove(name);
+        }
+    }
 
+    private static void doInstall(File botDir, String name, String spec, String versionSpec,
+                                  Set<String> wantExtras, Set<String> stack,
+                                  Progress progress, int depth) throws Exception {
         progress.onProgress("INFO", "pip: resolving " + spec + " from PyPI...");
-        JSONObject meta = fetchJson("https://pypi.org/pypi/" + name + "/json");
+        JSONObject meta = fetchJson("https://pypi.org/pypi/" + name + "/json", name);
+        JSONObject info = meta.optJSONObject("info");
         JSONObject releases = meta.optJSONObject("releases");
-        if (releases == null) throw new Exception("pip: no releases found for " + name);
+        if (info == null || releases == null) {
+            throw new Exception("pip: " + name + " was not found on PyPI. Check the package name.");
+        }
+        String latest = info.optString("version", "");
         List<String> versions = new ArrayList<>();
         Iterator<String> keys = releases.keys();
         while (keys.hasNext()) {
             String v = keys.next();
-            boolean prerelease = v.matches(".*(a|b|rc|dev|alpha|beta)[0-9]*$");
-            if (prerelease && !versionSpec.matches(".*(a|b|rc|dev).*")) continue;
-            if (satisfies(v, versionSpec) && releases.optJSONArray(v) != null
-                    && releases.optJSONArray(v).length() > 0) versions.add(v);
+            if (isPrerelease(v) && !specMentionsPrerelease(versionSpec)
+                    && !v.equals(latest)) continue;
+            JSONArray files = releases.optJSONArray(v);
+            if (files != null && files.length() > 0 && satisfies(v, versionSpec)) {
+                versions.add(v);
+            }
+        }
+        if (versions.isEmpty()) {
+            throw new Exception("pip: no version of " + name + " matches \"" + versionSpec
+                    + "\" (latest on PyPI is " + latest + ").");
         }
         Collections.sort(versions, (a, b) -> compareVersions(b, a));
 
-        JSONObject chosen = null;
-        JSONObject wheel = null;
+        JSONObject chosenInfo = null;
+        JSONObject chosenFile = null;
         String chosenVersion = null;
+        boolean sawNativeOnly = false;
+        boolean sawRequiresPython = false;
         int tried = 0;
         for (String v : versions) {
             if (++tried > MAX_CANDIDATES) break;
-            JSONObject vm = fetchJson("https://pypi.org/pypi/" + name + "/" + v + "/json");
-            JSONObject info = vm.optJSONObject("info");
-            if (info != null && !requiresPythonOk(info.optString("requires_python", ""))) continue;
-            JSONObject w = pickPureWheel(vm.optJSONArray("urls"));
-            if (w != null) { chosen = vm; wheel = w; chosenVersion = v; break; }
+            JSONObject vm;
+            JSONArray urls;
+            JSONObject vinfo;
+            if (v.equals(latest) && meta.optJSONArray("urls") != null) {
+                vm = meta;
+                urls = meta.optJSONArray("urls");
+                vinfo = info;
+            } else {
+                try {
+                    vm = fetchJson("https://pypi.org/pypi/" + name + "/" + v + "/json", name);
+                } catch (Exception e) {
+                    progress.onProgress("WARN", "pip: could not read " + name + " " + v
+                            + " metadata (" + e.getMessage() + "), trying older version");
+                    continue;
+                }
+                urls = vm.optJSONArray("urls");
+                vinfo = vm.optJSONObject("info");
+            }
+            if (vinfo != null && !requiresPythonOk(vinfo.optString("requires_python", ""))) {
+                sawRequiresPython = true;
+                continue;
+            }
+            JSONObject f = pickInstallable(urls);
+            if (f != null) {
+                chosenInfo = vinfo;
+                chosenFile = f;
+                chosenVersion = v;
+                break;
+            }
+            if (hasNativeWheel(urls)) sawNativeOnly = true;
         }
-        if (wheel == null) {
+        if (chosenFile == null) {
             if (SKIP_NATIVE_OPTIONAL.contains(name)) {
                 progress.onProgress("WARN", "pip: skipping optional native package " + name
-                        + " (no pure-Python wheel; related optional feature unavailable)");
+                        + " (no pure-Python build; the related optional feature is unavailable)");
                 return;
             }
-            throw new Exception("pip: " + name + " has no pure-Python wheel for Python 3.13. "
-                    + "Native packages cannot be installed at runtime on Android; "
-                    + "they must be bundled into LeafHost at build time. "
-                    + "Request it from J4K iTeach support.");
+            if (sawRequiresPython && !sawNativeOnly) {
+                throw new Exception("pip: " + name + " needs a different Python version "
+                        + "(LeafHost runs Python 3.13). Try an older/newer version, e.g. "
+                        + name + "==<version>.");
+            }
+            throw new Exception("pip: " + name + " is a native package with no pure-Python "
+                    + "build for Android/Python 3.13, so it cannot be installed at runtime. "
+                    + "It must be bundled into LeafHost at build time; request it from "
+                    + "J4K iTeach support.");
         }
 
-        String url = wheel.optString("url", "");
-        String filename = wheel.optString("filename", name + ".whl");
+        String url = chosenFile.optString("url", "");
+        String filename = chosenFile.optString("filename", name);
         String expectedSha = "";
-        JSONObject digests = wheel.optJSONObject("digests");
+        JSONObject digests = chosenFile.optJSONObject("digests");
         if (digests != null) expectedSha = digests.optString("sha256", "");
         progress.onProgress("INFO", "pip: downloading " + filename + " ...");
-        byte[] data = download(url);
+        byte[] data = download(url, false, name);
         if (!expectedSha.isEmpty() && !sha256Hex(data).equalsIgnoreCase(expectedSha)) {
-            throw new Exception("pip: SHA-256 mismatch for " + filename + ", install aborted");
+            throw new Exception("pip: SHA-256 mismatch for " + filename
+                    + ". The download may be corrupted; tap Retry.");
         }
 
         File dir = packagesDir(botDir);
         if (!dir.exists()) dir.mkdirs();
-        // Remove files from a previous version of this package first.
         removeRecordedFiles(botDir, name);
-        List<String> files = extractWheel(data, dir);
+        List<String> files;
+        if (filename.endsWith(".whl")) {
+            files = extractWheel(data, dir);
+        } else {
+            progress.onProgress("INFO", "pip: " + name + " has no wheel; installing pure-Python source package");
+            files = extractSdist(data, filename, dir, name, chosenVersion);
+        }
         JSONObject rec = readRecord(botDir);
         JSONObject entry = new JSONObject();
         entry.put("version", chosenVersion);
@@ -280,24 +445,40 @@ public final class PipInstaller {
         progress.onProgress("OK", "pip: installed " + name + " " + chosenVersion
                 + " (" + files.size() + " files)");
 
-        // Dependencies (pure-Python only, recursively).
-        JSONObject info = chosen.optJSONObject("info");
+        installDepsFromInfo(botDir, name, chosenInfo, wantExtras, stack, progress, depth);
+    }
+
+    /** Fetch metadata for an already-installed version to resolve extras. */
+    private static void installDeps(File botDir, String name, String version,
+                                    Set<String> extras, Set<String> stack,
+                                    Progress progress, int depth) throws Exception {
+        try {
+            JSONObject vm = fetchJson("https://pypi.org/pypi/" + name + "/" + version + "/json", name);
+            installDepsFromInfo(botDir, name, vm.optJSONObject("info"), extras, stack, progress, depth);
+        } catch (Exception e) {
+            progress.onProgress("WARN", "pip: could not resolve extras for " + name
+                    + " (" + e.getMessage() + ")");
+        }
+    }
+
+    private static void installDepsFromInfo(File botDir, String name, JSONObject info,
+                                            Set<String> wantExtras, Set<String> stack,
+                                            Progress progress, int depth) throws Exception {
         JSONArray deps = info == null ? null : info.optJSONArray("requires_dist");
-        if (deps != null) {
-            for (int i = 0; i < deps.length(); i++) {
-                String dep = deps.optString(i, "").trim();
-                if (dep.isEmpty()) continue;
-                String depSpec = dep;
-                int semi = dep.indexOf(';');
-                if (semi > 0) {
-                    if (!markerApplies(dep.substring(semi + 1), wantExtras)) continue;
-                    depSpec = dep.substring(0, semi).trim();
-                }
-                try {
-                    installOne(botDir, depSpec, new HashSet<>(), visiting, progress, depth + 1);
-                } catch (Exception e) {
-                    throw new Exception("pip: dependency of " + name + " failed: " + e.getMessage());
-                }
+        if (deps == null) return;
+        for (int i = 0; i < deps.length(); i++) {
+            String dep = deps.optString(i, "").trim();
+            if (dep.isEmpty()) continue;
+            String depSpec = dep;
+            int semi = dep.indexOf(';');
+            if (semi > 0) {
+                if (!markerApplies(dep.substring(semi + 1), wantExtras)) continue;
+                depSpec = dep.substring(0, semi).trim();
+            }
+            try {
+                installOne(botDir, depSpec, new HashSet<>(), stack, progress, depth + 1);
+            } catch (Exception e) {
+                throw new Exception("pip: dependency of " + name + " failed: " + e.getMessage());
             }
         }
     }
@@ -305,13 +486,15 @@ public final class PipInstaller {
     // ------------------------------------------------------------- uninstall
 
     public static void uninstall(File botDir, String name) throws Exception {
-        String n = normalize(name);
-        if (isBundled(n)) throw new Exception(n + " is bundled in LeafHost and cannot be uninstalled");
-        JSONObject rec = readRecord(botDir);
-        if (!rec.has(n)) throw new Exception(n + " is not installed for this bot");
-        removeRecordedFiles(botDir, n);
-        rec.remove(n);
-        writeRecord(botDir, rec);
+        synchronized (INSTALL_LOCK) {
+            String n = normalize(name);
+            if (isBundled(n)) throw new Exception(n + " is bundled in LeafHost and cannot be uninstalled");
+            JSONObject rec = readRecord(botDir);
+            if (!rec.has(n)) throw new Exception(n + " is not installed for this bot");
+            removeRecordedFiles(botDir, n);
+            rec.remove(n);
+            writeRecord(botDir, rec);
+        }
     }
 
     private static void removeRecordedFiles(File botDir, String name) {
@@ -325,7 +508,7 @@ public final class PipInstaller {
             if (files != null) {
                 for (int i = 0; i < files.length(); i++) {
                     File f = new File(dir, files.optString(i, ""));
-                    if (f.getCanonicalPath().startsWith(base)) f.delete();
+                    if (f.getCanonicalPath().startsWith(base + File.separator)) f.delete();
                 }
             }
             pruneEmptyDirs(dir, dir);
@@ -343,60 +526,94 @@ public final class PipInstaller {
         }
     }
 
-    // ------------------------------------------------------------- wheel
+    // ------------------------------------------------------------- wheel/sdist
 
-    private static JSONObject pickPureWheel(JSONArray urls) {
+    /**
+     * Pick an installable file: pure wheel first (py3/cp313/abi3/py2.py3
+     * -none-any; py27-none-any as last resort for compatible packages
+     * like PySocks), then a pure-Python sdist. Native wheels rejected.
+     */
+    private static JSONObject pickInstallable(JSONArray urls) {
         if (urls == null) return null;
-        JSONObject fallback = null;
+        JSONObject best = null;
+        int bestScore = -1;
+        JSONObject sdist = null;
         for (int i = 0; i < urls.length(); i++) {
             JSONObject f = urls.optJSONObject(i);
-            if (f == null) continue;
-            if (f.optBoolean("yanked", false)) continue;
+            if (f == null || f.optBoolean("yanked", false)) continue;
+            String rp = f.optString("requires_python", "");
+            if (!rp.isEmpty() && !requiresPythonOk(rp)) continue;
             String fn = f.optString("filename", "");
+            String type = f.optString("packagetype", "");
+            if ("sdist".equals(type) || fn.endsWith(".tar.gz") || fn.endsWith(".zip")) {
+                if (sdist == null && (fn.endsWith(".tar.gz") || fn.endsWith(".zip"))) sdist = f;
+                continue;
+            }
             if (!fn.endsWith(".whl")) continue;
-            // name-version-pytag-abitag-platformtag.whl
             String[] parts = fn.substring(0, fn.length() - 4).split("-");
             if (parts.length < 5) continue;
             String pyTag = parts[parts.length - 3];
             String abiTag = parts[parts.length - 2];
             String platTag = parts[parts.length - 1];
-            if (!"any".equals(platTag) || !"none".equals(abiTag)) continue;
-            boolean pyOk = false;
+            if (!"any".equals(platTag)) continue;
+            if (!"none".equals(abiTag) && !"abi3".equals(abiTag)) continue;
+            int score = -1;
             for (String t : pyTag.split("\\.")) {
-                if (t.equals("py3") || t.equals("cp313") || t.equals("py313")
-                        || t.equals("cp312") || t.equals("py312") || t.equals("py311")
-                        || t.equals("py310") || t.equals("py39") || t.equals("py38")) pyOk = true;
+                if (t.equals("cp313") || t.equals("py313")) score = Math.max(score, 100);
+                else if (t.equals("py3")) score = Math.max(score, 90);
+                else if (t.equals("abi3") || t.startsWith("cp3")) score = Math.max(score, 80);
+                else if (t.matches("py3(1[0-2]|[0-9])")) score = Math.max(score, 70);
+                else if (t.equals("py2")) score = Math.max(score, 10);
             }
-            if (!pyOk) continue;
-            if (pyTag.contains("py3") && fallback == null) fallback = f;
-            else if (fallback == null) fallback = f;
-            if (pyTag.equals("py3") || pyTag.contains("cp313")) return f;
+            if (score > bestScore) { bestScore = score; best = f; }
         }
-        return fallback;
+        return best != null ? best : sdist;
+    }
+
+    private static boolean hasNativeWheel(JSONArray urls) {
+        if (urls == null) return false;
+        for (int i = 0; i < urls.length(); i++) {
+            JSONObject f = urls.optJSONObject(i);
+            if (f == null) continue;
+            String fn = f.optString("filename", "");
+            if (fn.endsWith(".whl") && !fn.endsWith("-none-any.whl")) return true;
+        }
+        return false;
+    }
+
+    private static String safeRel(String name) throws Exception {
+        String rel = name.replace('\\', '/');
+        if (rel.startsWith("/") || rel.matches("^[A-Za-z]:.*")) {
+            throw new Exception("pip: unsafe path in package: " + name);
+        }
+        for (String seg : rel.split("/")) {
+            if (seg.equals("..")) throw new Exception("pip: unsafe path in package: " + name);
+        }
+        return rel;
     }
 
     private static List<String> extractWheel(byte[] data, File dir) throws Exception {
         List<String> files = new ArrayList<>();
         String base = dir.getCanonicalPath();
         long total = 0;
-        try (ZipInputStream zip = new ZipInputStream(
-                new java.io.ByteArrayInputStream(data))) {
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(data))) {
             ZipEntry entry;
             byte[] buf = new byte[16384];
             while ((entry = zip.getNextEntry()) != null) {
-                String name = entry.getName();
                 if (entry.isDirectory()) continue;
-                if (name.startsWith("/") || name.contains("..")) {
-                    throw new Exception("pip: unsafe path in wheel: " + name);
-                }
-                // Wheel .data/scripts etc. are not importable; keep only
-                // package data at the root of the packages dir.
-                String rel = name;
+                String rel = safeRel(entry.getName());
                 int dataIdx = rel.indexOf(".data/");
-                if (dataIdx >= 0) continue;
+                if (dataIdx >= 0) {
+                    String rest = rel.substring(dataIdx + 6);
+                    if (rest.startsWith("purelib/")) rel = rest.substring(8);
+                    else if (rest.startsWith("platlib/")) rel = rest.substring(8);
+                    else if (rest.startsWith("data/")) rel = rest.substring(5);
+                    else continue; // scripts/headers: not importable
+                    if (rel.isEmpty()) continue;
+                }
                 File out = new File(dir, rel);
                 if (!out.getCanonicalPath().startsWith(base + File.separator)) {
-                    throw new Exception("pip: unsafe path in wheel: " + name);
+                    throw new Exception("pip: unsafe path in wheel: " + entry.getName());
                 }
                 File parent = out.getParentFile();
                 if (parent != null && !parent.exists()) parent.mkdirs();
@@ -404,9 +621,7 @@ public final class PipInstaller {
                     int n;
                     while ((n = zip.read(buf)) > 0) {
                         total += n;
-                        if (total > MAX_EXTRACT_BYTES) {
-                            throw new Exception("pip: package too large to install");
-                        }
+                        if (total > MAX_EXTRACT_BYTES) throw new Exception("pip: package too large to install");
                         fos.write(buf, 0, n);
                     }
                 }
@@ -418,7 +633,242 @@ public final class PipInstaller {
         return files;
     }
 
+    /**
+     * Pure-Python sdist install (no wheel on PyPI, e.g. pyaes): unpack,
+     * refuse C extensions, copy package dirs (with __init__.py) and
+     * top-level modules from the root or src/ layout, synthesize
+     * dist-info so importlib.metadata works.
+     */
+    private static List<String> extractSdist(byte[] data, String filename, File dir,
+                                             String name, String version) throws Exception {
+        Map<String, byte[]> entries = new LinkedHashMap<>();
+        if (filename.endsWith(".zip")) {
+            try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(data))) {
+                ZipEntry e;
+                while ((e = zip.getNextEntry()) != null) {
+                    if (e.isDirectory()) continue;
+                    entries.put(safeRel(e.getName()), readStream(zip, MAX_EXTRACT_BYTES));
+                }
+            }
+        } else {
+            readTarGz(data, entries);
+        }
+        if (entries.isEmpty()) throw new Exception("pip: " + name + " source package was empty");
+        // Strip single top-level wrapper folder (name-version/).
+        String prefix = commonPrefix(entries.keySet());
+        Map<String, byte[]> rel = new LinkedHashMap<>();
+        for (Map.Entry<String, byte[]> e : entries.entrySet()) {
+            String p = prefix.isEmpty() ? e.getKey() : e.getKey().substring(prefix.length());
+            if (!p.isEmpty()) rel.put(p, e.getValue());
+        }
+        for (String p : rel.keySet()) {
+            String low = p.toLowerCase(Locale.US);
+            if (low.endsWith(".so") || low.endsWith(".pyd") || low.endsWith(".dll")) {
+                throw new Exception("pip: " + name + " contains native code and cannot be "
+                        + "installed at runtime on Android. It must be bundled into LeafHost.");
+            }
+        }
+        // Reject native builds: C/Rust/Cython sources or build backends.
+        for (String p : rel.keySet()) {
+            String low = p.toLowerCase(Locale.US);
+            if (low.endsWith(".rs") || low.endsWith(".pyx") || low.endsWith(".pxd")
+                    || low.endsWith("cargo.toml")) {
+                throw new Exception("pip: " + name + " is a native package with no pure-Python "
+                        + "build for Android/Python 3.13, so it cannot be installed at runtime. "
+                        + "It must be bundled into LeafHost at build time; request it from "
+                        + "J4K iTeach support.");
+            }
+        }
+        for (String buildFile : new String[]{"setup.py", "pyproject.toml", "setup.cfg"}) {
+            byte[] content = rel.get(buildFile);
+            if (content == null) continue;
+            String s = new String(content, StandardCharsets.UTF_8).toLowerCase(Locale.US);
+            if (s.contains("ext_modules") || s.contains("extension(")
+                    || s.contains("maturin") || s.contains("setuptools-rust")
+                    || s.contains("setuptools_rust") || s.contains("cython")
+                    || s.contains("meson-python") || s.contains("scikit-build")) {
+                throw new Exception("pip: " + name + " is a native package with no pure-Python "
+                        + "build for Android/Python 3.13, so it cannot be installed at runtime. "
+                        + "It must be bundled into LeafHost at build time; request it from "
+                        + "J4K iTeach support.");
+            }
+        }
+        String root = "";
+        boolean srcLayout = false;
+        for (String p : rel.keySet()) {
+            if (p.startsWith("src/") && p.endsWith("/__init__.py")) srcLayout = true;
+        }
+        if (srcLayout) root = "src/";
+        // Package dirs = dirs (under root) containing __init__.py, top level.
+        Set<String> packages = new HashSet<>();
+        for (String p : rel.keySet()) {
+            if (!p.startsWith(root)) continue;
+            String rest = p.substring(root.length());
+            String[] seg = rest.split("/");
+            if (seg.length == 2 && seg[1].equals("__init__.py")) packages.add(seg[0]);
+        }
+        List<String> files = new ArrayList<>();
+        String base = dir.getCanonicalPath();
+        long total = 0;
+        for (Map.Entry<String, byte[]> e : rel.entrySet()) {
+            String p = e.getKey();
+            if (!p.startsWith(root)) continue;
+            String rest = p.substring(root.length());
+            String[] seg = rest.split("/");
+            boolean inPackage = packages.contains(seg[0]);
+            boolean topModule = seg.length == 1 && seg[0].endsWith(".py")
+                    && !seg[0].equals("setup.py") && !seg[0].equals("conftest.py");
+            if (!inPackage && !topModule) continue;
+            if (seg[0].equals("tests") || seg[0].equals("test")) continue;
+            File out = new File(dir, rest);
+            if (!out.getCanonicalPath().startsWith(base + File.separator)) continue;
+            File parent = out.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            try (FileOutputStream fos = new FileOutputStream(out)) {
+                fos.write(e.getValue());
+            }
+            total += e.getValue().length;
+            if (total > MAX_EXTRACT_BYTES) throw new Exception("pip: package too large to install");
+            files.add(rest);
+            if (files.size() > MAX_FILES) throw new Exception("pip: too many files in package");
+        }
+        if (files.isEmpty()) {
+            throw new Exception("pip: " + name + " source package has no importable Python "
+                    + "package LeafHost can install automatically.");
+        }
+        // Synthesize dist-info.
+        String dist = name.replace('-', '_') + "-" + version + ".dist-info";
+        File di = new File(dir, dist);
+        di.mkdirs();
+        String metadata = "Metadata-Version: 2.1\nName: " + name + "\nVersion: " + version + "\n";
+        writeText(new File(di, "METADATA"), metadata);
+        writeText(new File(di, "WHEEL"), "Wheel-Version: 1.0\nGenerator: LeafHost pip\nRoot-Is-Purelib: true\nTag: py3-none-any\n");
+        StringBuilder top = new StringBuilder();
+        for (String p : packages) top.append(p).append('\n');
+        writeText(new File(di, "top_level.txt"), top.toString());
+        StringBuilder record = new StringBuilder();
+        for (String f : files) record.append(f).append(",,\n");
+        record.append(dist).append("/METADATA,,\n").append(dist).append("/WHEEL,,\n")
+                .append(dist).append("/top_level.txt,,\n").append(dist).append("/RECORD,,\n");
+        writeText(new File(di, "RECORD"), record.toString());
+        files.add(dist + "/METADATA");
+        files.add(dist + "/WHEEL");
+        files.add(dist + "/top_level.txt");
+        files.add(dist + "/RECORD");
+        return files;
+    }
+
+    private static void writeText(File f, String text) throws Exception {
+        try (FileOutputStream out = new FileOutputStream(f)) {
+            out.write(text.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static String commonPrefix(Set<String> paths) {
+        String prefix = null;
+        for (String p : paths) {
+            int slash = p.indexOf('/');
+            if (slash < 0) return "";
+            String first = p.substring(0, slash + 1);
+            if (prefix == null) prefix = first;
+            else if (!prefix.equals(first)) return "";
+        }
+        return prefix == null ? "" : prefix;
+    }
+
+    private static byte[] readStream(InputStream in, long cap) throws Exception {
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        byte[] b = new byte[16384];
+        int n;
+        while ((n = in.read(b)) > 0) {
+            buf.write(b, 0, n);
+            if (buf.size() > cap) throw new Exception("pip: package too large to install");
+        }
+        return buf.toByteArray();
+    }
+
+    /** Minimal ustar/pax/GNU-longname tar reader for .tar.gz sdists. */
+    private static void readTarGz(byte[] data, Map<String, byte[]> entries) throws Exception {
+        try (GZIPInputStream gz = new GZIPInputStream(new ByteArrayInputStream(data))) {
+            byte[] header = new byte[512];
+            String longName = null;
+            while (true) {
+                int read = readFully(gz, header);
+                if (read < 512) break;
+                boolean empty = true;
+                for (byte x : header) if (x != 0) { empty = false; break; }
+                if (empty) break;
+                String name = tarString(header, 0, 100);
+                String prefix = tarString(header, 345, 155);
+                if (!prefix.isEmpty()) name = prefix + "/" + name;
+                long size = tarOctal(header, 124, 12);
+                char type = (char) header[156];
+                byte[] content = new byte[(int) Math.min(size, MAX_EXTRACT_BYTES)];
+                readFully(gz, content);
+                long skip = ((size + 511) / 512) * 512 - size;
+                skipFully(gz, skip);
+                if (type == 'L') { // GNU long name
+                    longName = new String(content, StandardCharsets.UTF_8).replace("\0", "");
+                    continue;
+                }
+                if (type == 'x') { // pax extended header
+                    String pax = new String(content, StandardCharsets.UTF_8);
+                    Matcher pm = Pattern.compile("path=([^\\n]+)").matcher(pax);
+                    if (pm.find()) longName = pm.group(1);
+                    continue;
+                }
+                if (longName != null) { name = longName; longName = null; }
+                if (type != '0' && type != 0) continue; // regular files only
+                if (name.endsWith("/")) continue;
+                entries.put(safeRel(name), content);
+                if (entries.size() > MAX_FILES) throw new Exception("pip: too many files in package");
+            }
+        }
+    }
+
+    private static int readFully(InputStream in, byte[] buf) throws Exception {
+        int total = 0;
+        while (total < buf.length) {
+            int n = in.read(buf, total, buf.length - total);
+            if (n < 0) break;
+            total += n;
+        }
+        return total;
+    }
+
+    private static void skipFully(InputStream in, long bytes) throws Exception {
+        byte[] buf = new byte[8192];
+        long left = bytes;
+        while (left > 0) {
+            int n = in.read(buf, 0, (int) Math.min(buf.length, left));
+            if (n < 0) break;
+            left -= n;
+        }
+    }
+
+    private static String tarString(byte[] h, int off, int len) {
+        int end = off;
+        while (end < off + len && h[end] != 0) end++;
+        return new String(h, off, end - off, StandardCharsets.UTF_8).trim();
+    }
+
+    private static long tarOctal(byte[] h, int off, int len) {
+        String s = tarString(h, off, len).trim();
+        if (s.isEmpty()) return 0;
+        try { return Long.parseLong(s, 8); } catch (Exception e) { return 0; }
+    }
+
     // ------------------------------------------------------------- versions
+
+    static boolean isPrerelease(String v) {
+        return v.toLowerCase(Locale.US)
+                .matches(".*(\\.?(a|b|c|rc|alpha|beta|pre|preview|dev)\\.?[0-9]+)$");
+    }
+
+    private static boolean specMentionsPrerelease(String spec) {
+        return spec != null && spec.toLowerCase(Locale.US)
+                .matches(".*(a|b|c|rc|alpha|beta|pre|preview|dev)[0-9].*");
+    }
 
     static boolean satisfies(String version, String spec) {
         if (spec == null || spec.trim().isEmpty()) return true;
@@ -430,25 +880,35 @@ public final class PipInstaller {
             for (String cand : new String[]{"===", "==", "!=", ">=", "<=", "~=", ">", "<"}) {
                 if (p.startsWith(cand)) { op = cand; v = p.substring(cand.length()).trim(); break; }
             }
-            if (v.endsWith(".*")) v = v.substring(0, v.length() - 2);
-            int cmp = compareVersions(version, v);
+            boolean prefix = v.endsWith(".*");
+            if (prefix) v = v.substring(0, v.length() - 2);
             boolean ok;
-            switch (op) {
-                case "!=": ok = cmp != 0; break;
-                case ">=": ok = cmp >= 0; break;
-                case "<=": ok = cmp <= 0; break;
-                case ">": ok = cmp > 0; break;
-                case "<": ok = cmp < 0; break;
-                case "~=": {
-                    // ~=X.Y means >=X.Y and <X+1 ; ~=X.Y.Z means >=X.Y.Z and <X.Y+1
-                    String[] seg = v.split("\\.");
-                    String upper;
-                    if (seg.length >= 3) upper = seg[0] + "." + (parseInt(seg[1]) + 1);
-                    else upper = (parseInt(seg[0]) + 1) + "";
-                    ok = cmp >= 0 && compareVersions(version, upper) < 0;
-                    break;
+            if (prefix && (op.equals("==") || op.equals("!="))) {
+                String[] vs = version.split("\\.");
+                String[] ps = v.split("\\.");
+                boolean match = vs.length >= ps.length;
+                for (int i = 0; match && i < ps.length; i++) {
+                    match = parseInt(vs[i]) == parseInt(ps[i]);
                 }
-                default: ok = cmp == 0; break;
+                ok = op.equals("==") ? match : !match;
+            } else {
+                int cmp = compareVersions(version, v);
+                switch (op) {
+                    case "!=": ok = cmp != 0; break;
+                    case ">=": ok = cmp >= 0; break;
+                    case "<=": ok = cmp <= 0; break;
+                    case ">": ok = cmp > 0; break;
+                    case "<": ok = cmp < 0; break;
+                    case "~=": {
+                        String[] seg = v.split("\\.");
+                        String upper = seg.length >= 3
+                                ? seg[0] + "." + (parseInt(seg[1]) + 1)
+                                : (parseInt(seg[0]) + 1) + "";
+                        ok = cmp >= 0 && compareVersions(version, upper) < 0;
+                        break;
+                    }
+                    default: ok = cmp == 0; break;
+                }
             }
             if (!ok) return false;
         }
@@ -461,20 +921,51 @@ public final class PipInstaller {
     }
 
     static int compareVersions(String a, String b) {
-        String[] pa = a.split("[^0-9]+");
-        String[] pb = b.split("[^0-9]+");
+        int[] pa = versionParts(a);
+        int[] pb = versionParts(b);
         int len = Math.max(pa.length, pb.length);
         for (int i = 0; i < len; i++) {
-            int va = i < pa.length ? parseInt(pa[i]) : 0;
-            int vb = i < pb.length ? parseInt(pb[i]) : 0;
+            int va = i < pa.length ? pa[i] : 0;
+            int vb = i < pb.length ? pb[i] : 0;
             if (va != vb) return Integer.compare(va, vb);
         }
-        // Pre-releases sort before the release itself, approximately.
-        boolean preA = a.matches(".*(a|b|rc|dev|alpha|beta)[0-9]*$");
-        boolean preB = b.matches(".*(a|b|rc|dev|alpha|beta)[0-9]*$");
-        if (preA && !preB) return -1;
-        if (!preA && preB) return 1;
-        return 0;
+        // dev < pre-release < release < post-release (approximate PEP 440).
+        int ra = releaseRank(a);
+        int rb = releaseRank(b);
+        if (ra != rb) return Integer.compare(ra, rb);
+        return Integer.compare(rankNumber(a), rankNumber(b));
+    }
+
+    private static int[] versionParts(String v) {
+        String core = v.toLowerCase(Locale.US);
+        int bang = core.indexOf('!'); // epoch
+        int epoch = 0;
+        if (bang > 0) {
+            epoch = parseInt(core.substring(0, bang));
+            core = core.substring(bang + 1);
+        }
+        core = core.split("\\+")[0]; // local version ignored
+        Matcher m = Pattern.compile("^[0-9]+(\\.[0-9]+)*").matcher(core);
+        String num = m.find() ? m.group() : "0";
+        String[] seg = num.split("\\.");
+        int[] out = new int[seg.length + 1];
+        out[0] = epoch;
+        for (int i = 0; i < seg.length; i++) out[i + 1] = parseInt(seg[i]);
+        return out;
+    }
+
+    private static int releaseRank(String v) {
+        String low = v.toLowerCase(Locale.US);
+        if (low.contains("dev")) return 0;
+        if (isPrerelease(low)) return 1;
+        if (low.contains("post") || low.matches(".*-[0-9]+$")) return 3;
+        return 2;
+    }
+
+    private static int rankNumber(String v) {
+        Matcher m = Pattern.compile("(?:a|b|c|rc|alpha|beta|pre|preview|dev|post)\\.?([0-9]+)$")
+                .matcher(v.toLowerCase(Locale.US));
+        return m.find() ? parseInt(m.group(1)) : 0;
     }
 
     private static int parseInt(String s) {
@@ -484,65 +975,212 @@ public final class PipInstaller {
 
     // ------------------------------------------------------------- markers
 
-    private static final Pattern PYVER = Pattern.compile(
-            "python_version\\s*(==|!=|>=|<=|>|<)\\s*[\"']([0-9.]+)[\"']");
-    private static final Pattern EXTRA = Pattern.compile(
-            "extra\\s*==\\s*[\"']([^\"']+)[\"']");
-
-    /** Basic environment-marker handling for Android + Python 3.13. */
+    /**
+     * Environment markers for Android + CPython 3.13 (sys.platform is
+     * "android", os.name "posix"). Supports and/or/parentheses and the
+     * common variables; unknown comparisons pass so a dependency is
+     * attempted rather than silently dropped.
+     */
     static boolean markerApplies(String marker, Set<String> extras) {
-        String mk = marker.trim();
-        Matcher em = EXTRA.matcher(mk);
-        if (em.find()) {
-            String want = em.group(1).toLowerCase(Locale.US);
-            if (!extras.contains(want)) return false;
+        if (marker == null || marker.trim().isEmpty()) return true;
+        for (String orPart : splitTopLevel(marker, "or")) {
+            boolean all = true;
+            for (String andPart : splitTopLevel(orPart, "and")) {
+                if (!markerTerm(andPart.trim(), extras)) { all = false; break; }
+            }
+            if (all) return true;
         }
-        Matcher pm = PYVER.matcher(mk);
-        while (pm.find()) {
-            if (!satisfies("3.13", pm.group(1) + pm.group(2))) return false;
+        return false;
+    }
+
+    private static List<String> splitTopLevel(String s, String keyword) {
+        List<String> out = new ArrayList<>();
+        int depth = 0;
+        int start = 0;
+        String low = s.toLowerCase(Locale.US);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '(') depth++;
+            else if (c == ')') depth--;
+            else if (depth == 0 && low.startsWith(" " + keyword + " ", i)) {
+                out.add(s.substring(start, i));
+                start = i + keyword.length() + 2;
+                i = start - 1;
+            }
         }
-        String low = mk.toLowerCase(Locale.US);
-        if (low.contains("sys_platform == \"win32\"") || low.contains("sys_platform == 'win32'")
-                || low.contains("sys_platform == \"darwin\"") || low.contains("sys_platform == 'darwin'")
-                || low.contains("platform_system == \"windows\"")
-                || low.contains("os_name == \"nt\"")) return false;
-        return true;
+        out.add(s.substring(start));
+        return out;
+    }
+
+    private static final Pattern MARKER_CMP = Pattern.compile(
+            "^([A-Za-z_][A-Za-z0-9_.]*)\\s*(===|==|!=|>=|<=|>|<|not in|in)\\s*[\"']([^\"']*)[\"']$");
+    private static final Pattern MARKER_CMP_REV = Pattern.compile(
+            "^[\"']([^\"']*)[\"']\\s*(===|==|!=|>=|<=|>|<|not in|in)\\s*([A-Za-z_][A-Za-z0-9_.]*)$");
+
+    private static boolean markerTerm(String term, Set<String> extras) {
+        String t = term.trim();
+        while (t.startsWith("(") && t.endsWith(")")) t = t.substring(1, t.length() - 1).trim();
+        if (t.toLowerCase(Locale.US).contains(" and ") || t.toLowerCase(Locale.US).contains(" or ")) {
+            return markerApplies(t, extras);
+        }
+        String var;
+        String op;
+        String value;
+        Matcher m = MARKER_CMP.matcher(t);
+        if (m.matches()) {
+            var = m.group(1); op = m.group(2); value = m.group(3);
+        } else {
+            Matcher r = MARKER_CMP_REV.matcher(t);
+            if (!r.matches()) return true; // unknown term: attempt the dep
+            value = r.group(1); op = r.group(2); var = r.group(3);
+            if (op.equals("in")) op = "contains";
+            else if (op.equals("not in")) op = "notcontains";
+            else if (op.equals(">")) op = "<";
+            else if (op.equals("<")) op = ">";
+            else if (op.equals(">=")) op = "<=";
+            else if (op.equals("<=")) op = ">=";
+        }
+        String actual;
+        switch (var) {
+            case "extra":
+                actual = null;
+                if (op.equals("==")) return extras.contains(normalize(value));
+                if (op.equals("!=")) return !extras.contains(normalize(value));
+                return true;
+            case "python_version": actual = "3.13"; break;
+            case "python_full_version": actual = "3.13.0"; break;
+            case "sys_platform": actual = "android"; break;
+            case "platform_system": actual = "Android"; break;
+            case "os_name": actual = "posix"; break;
+            case "platform_machine": actual = "aarch64"; break;
+            case "platform_python_implementation":
+            case "implementation_name": actual = "CPython"; break;
+            case "implementation_version": actual = "3.13.0"; break;
+            default: return true;
+        }
+        boolean versionVar = var.contains("version");
+        switch (op) {
+            case "==":
+            case "===":
+                if (value.endsWith(".*")) {
+                    return actual.startsWith(value.substring(0, value.length() - 1));
+                }
+                return versionVar ? compareVersions(actual, value) == 0
+                        : actual.equalsIgnoreCase(value);
+            case "!=":
+                if (value.endsWith(".*")) {
+                    return !actual.startsWith(value.substring(0, value.length() - 1));
+                }
+                return versionVar ? compareVersions(actual, value) != 0
+                        : !actual.equalsIgnoreCase(value);
+            case ">=": return compareVersions(actual, value) >= 0;
+            case "<=": return compareVersions(actual, value) <= 0;
+            case ">": return compareVersions(actual, value) > 0;
+            case "<": return compareVersions(actual, value) < 0;
+            case "in": return value.contains(actual);
+            case "not in": return !value.contains(actual);
+            case "contains": return actual.contains(value);
+            case "notcontains": return !actual.contains(value);
+            default: return true;
+        }
     }
 
     // ------------------------------------------------------------- network
 
-    private static JSONObject fetchJson(String url) throws Exception {
-        byte[] data = download(url);
-        return new JSONObject(new String(data, StandardCharsets.UTF_8));
+    private static JSONObject fetchJson(String url, String name) throws Exception {
+        byte[] data = download(url, true, name);
+        try {
+            return new JSONObject(new String(data, StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            throw new Exception("pip: PyPI returned unreadable metadata for " + name + ". Tap Retry.");
+        }
     }
 
-    private static byte[] download(String url) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-        conn.setConnectTimeout(20000);
-        conn.setReadTimeout(60000);
-        conn.setRequestProperty("User-Agent", "LeafHost/0.3.1 (Android; pip installer)");
-        conn.setRequestProperty("Accept", "application/json");
-        int code = conn.getResponseCode();
-        if (code != 200) throw new Exception("pip: download failed (HTTP " + code + ") for " + url);
-        try (InputStream in = conn.getInputStream()) {
-            ByteArrayOutputStream buf = new ByteArrayOutputStream();
-            byte[] b = new byte[16384]; int n;
-            while ((n = in.read(b)) > 0) {
-                buf.write(b, 0, n);
-                if (buf.size() > MAX_WHEEL_BYTES && url.endsWith(".whl")) {
-                    throw new Exception("pip: package too large to install");
+    private static byte[] download(String url, boolean json, String name) throws Exception {
+        Exception last = null;
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            try {
+                return downloadOnce(url, json, name);
+            } catch (UnknownHostException e) {
+                throw new Exception("pip: no internet connection (cannot reach PyPI for "
+                        + name + "). Check Wi-Fi/data, then tap Retry.");
+            } catch (SocketTimeoutException e) {
+                last = new Exception("pip: download timed out for " + name
+                        + " (attempt " + attempt + " of 3).");
+            } catch (HttpStatusException e) {
+                if (e.code == 404) {
+                    throw new Exception("pip: " + name + " was not found on PyPI. Check the package name.");
                 }
+                if (e.code != 429 && e.code < 500) {
+                    throw new Exception("pip: download failed for " + name + " (HTTP " + e.code + ").");
+                }
+                last = new Exception("pip: PyPI is busy (HTTP " + e.code + ") for " + name + ".");
+            } catch (Exception e) {
+                if (e.getMessage() != null && e.getMessage().startsWith("pip:")) throw e;
+                last = e;
             }
-            return buf.toByteArray();
-        } finally {
-            conn.disconnect();
+            if (attempt < 3) {
+                try { Thread.sleep(1200L * attempt); }
+                catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
+            }
         }
+        throw new Exception(last == null ? "pip: download failed for " + name
+                : last.getMessage() + " Tap Retry.");
+    }
+
+    private static final class HttpStatusException extends Exception {
+        final int code;
+        HttpStatusException(int code) { super("HTTP " + code); this.code = code; }
+    }
+
+    private static byte[] downloadOnce(String url, boolean json, String name) throws Exception {
+        String current = url;
+        for (int redirect = 0; redirect <= 5; redirect++) {
+            if (!current.startsWith("https://")) {
+                throw new Exception("pip: refusing non-HTTPS download for " + name);
+            }
+            HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+            conn.setConnectTimeout(20000);
+            conn.setReadTimeout(90000);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("User-Agent", "LeafHost/0.3.9 (Android; pip installer)");
+            conn.setRequestProperty("Accept", json ? "application/json" : "*/*");
+            int code = conn.getResponseCode();
+            if (code >= 300 && code < 400) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null) throw new HttpStatusException(code);
+                current = new URL(new URL(current), loc).toString();
+                continue;
+            }
+            if (code != 200) {
+                conn.disconnect();
+                throw new HttpStatusException(code);
+            }
+            long cap = json ? MAX_JSON_BYTES : MAX_WHEEL_BYTES;
+            try (InputStream in = conn.getInputStream()) {
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                byte[] b = new byte[16384];
+                int n;
+                while ((n = in.read(b)) > 0) {
+                    buf.write(b, 0, n);
+                    if (buf.size() > cap) {
+                        throw new Exception("pip: " + name + " is too large to install on this phone.");
+                    }
+                }
+                return buf.toByteArray();
+            } finally {
+                conn.disconnect();
+            }
+        }
+        throw new Exception("pip: too many redirects downloading " + name);
     }
 
     private static byte[] readAll(File f) throws Exception {
         try (FileInputStream in = new FileInputStream(f)) {
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
-            byte[] b = new byte[8192]; int n;
+            byte[] b = new byte[8192];
+            int n;
             while ((n = in.read(b)) > 0) buf.write(b, 0, n);
             return buf.toByteArray();
         }
@@ -556,7 +1194,6 @@ public final class PipInstaller {
         return sb.toString();
     }
 
-    // Keep HashMap import used by future resolver merge work.
     @SuppressWarnings("unused")
     private static final Map<String, String> RESOLVER_CACHE = new HashMap<>();
 }

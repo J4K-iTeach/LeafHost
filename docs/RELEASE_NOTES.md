@@ -1,4 +1,4 @@
-# LeafHost V0.3.5 (BETA)
+# LeafHost V0.3.9 (BETA)
 
 Local bot hosting on your phone. Powered by J4K iTeach, Inc.
 
@@ -50,3 +50,11 @@ Node bots and dead Node process restarted with backoff), wake + Wi-Fi locks
 while bots run, keep-awake and auto-start defaults ON, prominent unrestricted-
 battery setup card, 24/7 status container in Settings with Samsung
 Never-sleeping-apps guidance.
+
+V0.3.7: actual brand icons — Telegram gradient circle with official paper-plane proportions, Discord blurple Clyde mark, and real language logos (Python blue/yellow snakes, JavaScript/TypeScript letter squares, Java cup with orange steam, PHP indigo oval, Go cyan lettering) in the create wizard, template summary, bot list language badge, avatar platform badge and Pkgs tab headers.
+
+V0.3.7: structured .zip projects — import preserves the full folder tree (wrapper folder stripped, zip-slip rejected, generated folders skipped with a summary dialog showing files/folders, detected platform/language/entry, requirements/package.json/.env), entry detection from Procfile, package.json main/scripts.start, main.py/bot.py/app.py/run.py, index/bot/main.js and src/index.*, selectable entry file in Overview, project-root working directory so handlers/utils imports and relative requires work, TypeScript compiled preserving structure, file-manager tree (expand/collapse, create file/folder, rename, delete, edit any text file, upload into a folder, export single file), export .zip preserving structure with optional env/database inclusion, duplicate copies the whole project, and wizard templates start with handlers/src-commands, utils and data folders.
+
+V0.3.8: database import/export complete — Database tab Import Database (.db/.sqlite/.sqlite3 any name, "SQLite format 3" header + integrity_check validated, preview with size/tables/row counts, replace data.db with auto-backup data-backup-<timestamp>.db last 3 kept + restore, or keep original name / in data/ folder; running bot warned with Stop Bot and Continue), .sql dump import in one transaction with rollback on error, all database files in the project listed with make-main/export actions, export named <bot>-data.db with WAL checkpoint before export/replace, and zip import detects a database inside the project (root or data/) in the summary with an option to use it as the bot database.
+
+V0.3.9: pip installer bug-fix release — bundled packages and their bundled dependencies are skipped at any depth (reinstalling aiohttp/requests at runtime shadowed the APK build), pure-Python source packages (.tar.gz/.zip sdist, e.g. pyaes) install when no wheel exists so Pyrogram/Telethon work, py2.py3/py27 compatible wheels accepted, native packages (pydantic-core/aiogram) fail with a clear named error instead of a generic failure, environment markers evaluated for Android/Python 3.13 (and/or/parentheses), version specs fixed (==1.2.*, ~=, extras), downloads retry with redirects and specific network/404/timeout errors, requirements.txt supports -r includes, continuations and hash lines, quick-install chips only list installable packages (bundled shown separately, aiogram removed), error dialog with Retry and Copy error, and runner sys.path puts this bot's packages first with .pth support.
