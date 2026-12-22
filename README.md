@@ -41,10 +41,13 @@ phone in your hand.
 
 ## Screenshots
 
-
-| Home | My Bots | Live Logs | Database | Settings |
-|---|---|---|---|---|
-| <img src="docs/assets/screenshots/1-home.png" width="160" alt="LeafHost Home dashboard"> | <img src="docs/assets/screenshots/2-bots.png" width="160" alt="LeafHost My Bots list"> | <img src="docs/assets/screenshots/3-logs.png" width="160" alt="LeafHost Live Logs"> | <img src="docs/assets/screenshots/4-database.png" width="160" alt="LeafHost Database tab"> | <img src="docs/assets/screenshots/5-settings.png" width="160" alt="LeafHost Settings"> |
+<p align="center">
+  <img src="docs/assets/screenshots/1-home.png" width="19%" alt="LeafHost Home">
+  <img src="docs/assets/screenshots/2-bots.png" width="19%" alt="LeafHost My Bots">
+  <img src="docs/assets/screenshots/3-logs.png" width="19%" alt="LeafHost Live Logs">
+  <img src="docs/assets/screenshots/4-database.png" width="19%" alt="LeafHost Database">
+  <img src="docs/assets/screenshots/5-settings.png" width="19%" alt="LeafHost Settings">
+</p>
 
 ## Why LeafHost?
 
