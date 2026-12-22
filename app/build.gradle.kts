@@ -11,8 +11,8 @@ android {
         applicationId = "com.j4k.leafhost"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.3.1"
+        versionCode = 6
+        versionName = "0.3.2"
 
         // LeafHost targets current 64-bit phones (Samsung A05 class).
         // Python 3.13 and libnode are 64-bit only here.
@@ -35,12 +35,38 @@ android {
     }
     ndkVersion = "27.2.12479018"
 
+    // Permanent signing: CI provides KEYSTORE_PATH + passwords via GitHub
+    // Secrets so every build has the SAME signature and updates install
+    // over. Without env vars (local dev only) falls back to debug signing.
+    signingConfigs {
+        create("permanent") {
+            val ksPath = System.getenv("KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS") ?: "leafhost"
+                keyPassword = System.getenv("KEY_PASSWORD")
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            } else {
+                println("WARNING: KEYSTORE_PATH not set - debug signing fallback (local dev only, updates will not install over CI builds)")
+            }
+        }
+    }
+
     buildTypes {
         debug {
+            if (!System.getenv("KEYSTORE_PATH").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("permanent")
+            }
             isMinifyEnabled = false
             isShrinkResources = false
         }
         release {
+            if (!System.getenv("KEYSTORE_PATH").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("permanent")
+            }
             isMinifyEnabled = false
             isShrinkResources = false
         }

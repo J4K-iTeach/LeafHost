@@ -5,7 +5,7 @@ own device using its CPU, RAM, storage and internet — no cloud hosting bill.
 
 Powered by J4K iTeach, Inc.
 
-## V0.3.1 features
+## V0.3.2 features
 
 - **Home dashboard** — real RAM / storage / battery, running bots, live logs preview
 - **My Bots** — real bot avatars, RUNNING/STOPPED + uptime, start/stop/restart
