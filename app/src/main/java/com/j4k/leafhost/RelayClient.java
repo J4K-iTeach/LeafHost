@@ -207,11 +207,12 @@ public final class RelayClient {
             if (botName.equals(b.name)) { target = b; break; }
         }
         if (target == null || target.dir == null || !target.dir.isDirectory()) return;
+        final File targetDir = target.dir;
         try {
             List<File> files = new ArrayList<>();
-            collectReviewFiles(target.dir, target.dir, 0, files);
-            Collections.sort(files, (a, b) -> relPath(target.dir, a)
-                    .compareTo(relPath(target.dir, b)));
+            collectReviewFiles(targetDir, targetDir, 0, files);
+            Collections.sort(files, (a, b) -> relPath(targetDir, a)
+                    .compareTo(relPath(targetDir, b)));
             JSONArray arr = new JSONArray();
             long total = 0;
             for (File f : files) {
@@ -223,7 +224,7 @@ public final class RelayClient {
                 if (data == null) continue;
                 total += data.length;
                 JSONObject j = new JSONObject();
-                j.put("path", relPath(target.dir, f));
+                j.put("path", relPath(targetDir, f));
                 j.put("contentBase64",
                         Base64.encodeToString(data, Base64.NO_WRAP));
                 arr.put(j);
