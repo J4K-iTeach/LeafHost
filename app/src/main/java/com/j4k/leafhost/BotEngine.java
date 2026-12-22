@@ -399,7 +399,7 @@ public final class BotEngine {
         if (!isRestart) st.restarts = 0;
         BotStore.ensureDb(bot.dir);
         ensureService();
-        new Thread(() -> {
+        Thread startThread = new Thread(() -> {
             try {
                 PyObject runner = Python.getInstance().getModule("runner");
                 JSONObject env = new JSONObject(BotStore.envJson(bot));
