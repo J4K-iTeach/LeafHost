@@ -1,4 +1,24 @@
-# LeafHost V0.4.0 (BETA)
+# LeafHost V0.4.2 (BETA)
+
+- Telegram Python bots no longer crash with "set_wakeup_fd only works in
+  main thread": the template uses run_polling(stop_signals=None,
+  close_loop=False) with a LEAFHOST_STOP watcher, and the Python runner
+  guards signal.set_wakeup_fd / signal.signal / asyncio
+  add_signal_handler in bot worker threads, so any user bot
+  (python-telegram-bot, discord.py, Pyrogram, Telethon) is safe.
+  Discord template stops via LEAFHOST_STOP watcher too.
+- Pip: pure-Python source packages like pyaes (Pyrogram/Telethon
+  dependency) are no longer misreported as native. Sdist native
+  detection now inspects the actual build configuration: compiled
+  binaries in the package, native build backends (maturin,
+  setuptools-rust, scikit-build, meson-python), and extensions really
+  declared in setup.py/setup.cfg (comments, docstrings, tests,
+  examples and optional accelerators with a pure fallback no longer
+  false-positive), with the reason named in the error.
+
+
+- Pip fix: packages with `requires_python: null` on PyPI (e.g. pytz) no longer fail with a wrong Python-version error; Android JSON null coercion is handled for all pip metadata.
+
 
 Local bot hosting on your phone. Powered by J4K iTeach, Inc.
 

@@ -1,0 +1,1 @@
+V0.4.2: Telegram Python bots no longer crash on start (set_wakeup_fd main-thread error) - template uses stop_signals=None with a stop watcher, and the runner guards signal handling in bot threads for any library. Pip no longer misreports pure-Python source packages like pyaes as native.

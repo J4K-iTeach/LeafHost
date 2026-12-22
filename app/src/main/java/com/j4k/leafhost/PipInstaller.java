@@ -126,7 +126,7 @@ public final class PipInstaller {
             Iterator<String> keys = rec.keys();
             while (keys.hasNext()) {
                 String k = keys.next();
-                out.put(k, rec.getJSONObject(k).optString("version", "?"));
+                out.put(k, optStr(rec.getJSONObject(k), "version", "?"));
             }
         } catch (Exception ignored) {}
         return out;
@@ -166,7 +166,7 @@ public final class PipInstaller {
                 if (new File(packagesDir(botDir), files.optString(i, "")).isFile()) present++;
             }
             if (present == 0) return null;
-            return entry.optString("version", "?");
+            return optStr(entry, "version", "?");
         } catch (Exception e) {
             return null;
         }
@@ -343,7 +343,7 @@ public final class PipInstaller {
         if (info == null || releases == null) {
             throw new Exception("pip: " + name + " was not found on PyPI. Check the package name.");
         }
-        String latest = info.optString("version", "");
+        String latest = optStr(info, "version", "");
         List<String> versions = new ArrayList<>();
         Iterator<String> keys = releases.keys();
         while (keys.hasNext()) {
@@ -366,6 +366,7 @@ public final class PipInstaller {
         String chosenVersion = null;
         boolean sawNativeOnly = false;
         boolean sawRequiresPython = false;
+        String lastRequiresPython = "";
         int tried = 0;
         for (String v : versions) {
             if (++tried > MAX_CANDIDATES) break;
@@ -387,8 +388,10 @@ public final class PipInstaller {
                 urls = vm.optJSONArray("urls");
                 vinfo = vm.optJSONObject("info");
             }
-            if (vinfo != null && !requiresPythonOk(vinfo.optString("requires_python", ""))) {
+            String rpInfo = optStr(vinfo, "requires_python", "");
+            if (!requiresPythonOk(rpInfo)) {
                 sawRequiresPython = true;
+                lastRequiresPython = rpInfo;
                 continue;
             }
             JSONObject f = pickInstallable(urls);
@@ -407,8 +410,8 @@ public final class PipInstaller {
                 return;
             }
             if (sawRequiresPython && !sawNativeOnly) {
-                throw new Exception("pip: " + name + " needs a different Python version "
-                        + "(LeafHost runs Python 3.13). Try an older/newer version, e.g. "
+                throw new Exception("pip: " + name + " needs Python " + lastRequiresPython
+                        + " (LeafHost runs Python 3.13). Try an older/newer version, e.g. "
                         + name + "==<version>.");
             }
             throw new Exception("pip: " + name + " is a native package with no pure-Python "
@@ -417,11 +420,11 @@ public final class PipInstaller {
                     + "J4K iTeach support.");
         }
 
-        String url = chosenFile.optString("url", "");
-        String filename = chosenFile.optString("filename", name);
+        String url = optStr(chosenFile, "url", "");
+        String filename = optStr(chosenFile, "filename", name);
         String expectedSha = "";
         JSONObject digests = chosenFile.optJSONObject("digests");
-        if (digests != null) expectedSha = digests.optString("sha256", "");
+        if (digests != null) expectedSha = optStr(digests, "sha256", "");
         progress.onProgress("INFO", "pip: downloading " + filename + " ...");
         byte[] data = download(url, false, name);
         if (!expectedSha.isEmpty() && !sha256Hex(data).equalsIgnoreCase(expectedSha)) {
@@ -545,10 +548,10 @@ public final class PipInstaller {
         for (int i = 0; i < urls.length(); i++) {
             JSONObject f = urls.optJSONObject(i);
             if (f == null || f.optBoolean("yanked", false)) continue;
-            String rp = f.optString("requires_python", "");
+            String rp = optStr(f, "requires_python", "");
             if (!rp.isEmpty() && !requiresPythonOk(rp)) continue;
-            String fn = f.optString("filename", "");
-            String type = f.optString("packagetype", "");
+            String fn = optStr(f, "filename", "");
+            String type = optStr(f, "packagetype", "");
             if ("sdist".equals(type) || fn.endsWith(".tar.gz") || fn.endsWith(".zip")) {
                 if (sdist == null && (fn.endsWith(".tar.gz") || fn.endsWith(".zip"))) sdist = f;
                 continue;
@@ -579,7 +582,7 @@ public final class PipInstaller {
         for (int i = 0; i < urls.length(); i++) {
             JSONObject f = urls.optJSONObject(i);
             if (f == null) continue;
-            String fn = f.optString("filename", "");
+            String fn = optStr(f, "filename", "");
             if (fn.endsWith(".whl") && !fn.endsWith("-none-any.whl")) return true;
         }
         return false;
@@ -638,6 +641,205 @@ public final class PipInstaller {
     }
 
     /**
+     * Decide whether an sdist really needs a compiler, or is pure Python
+     * we can install by copying files (e.g. pyaes 1.6.1: setup.py with
+     * packages=['pyaes'] only -- an earlier version of this check, plus
+     * the requires_python null bug, wrongly reported it as native).
+     *
+     * Rules, in order:
+     *  - Compiled binaries (.so/.pyd/.dll) inside the importable package
+     *    are native; ones under tests/examples/docs are ignored.
+     *  - A native build backend declared in [build-system] of
+     *    pyproject.toml (maturin, setuptools-rust, scikit-build,
+     *    meson-python) is native. Cython as a build requirement alone is
+     *    not: many projects ship pre-generated C with a pure fallback,
+     *    and the generated C is only compiled if setup.py wires it up.
+     *  - setup.py/setup.cfg only count when they actually declare
+     *    compiled extensions (Extension(...), ext_modules=<non-empty>,
+     *    cffi_modules, RustExtension, cythonize(...)), after stripping
+     *    comments and docstrings/long descriptions so words like
+     *    "extension" in prose cannot false-positive.
+     *  - Loose C/C++/Rust/Cython sources (.c/.cpp/.rs/.pyx/.pxd,
+     *    Cargo.toml) outside tests/examples/docs only count when the
+     *    build config references them or declares extensions; an
+     *    optional accelerator source with a pure-Python fallback still
+     *    installs and imports as pure Python.
+     * Returns a short reason, or null when the sdist is pure Python.
+     */
+    private static String nativeSdistReason(Map<String, byte[]> rel) {
+        // Compiled binaries in importable locations.
+        for (String p : rel.keySet()) {
+            String low = p.toLowerCase(Locale.US);
+            if ((low.endsWith(".so") || low.endsWith(".pyd") || low.endsWith(".dll"))
+                    && !isNonImportablePath(low)) {
+                return "contains compiled binary " + p;
+            }
+        }
+        String setupPy = buildFileText(rel, "setup.py");
+        String setupCfg = buildFileText(rel, "setup.cfg");
+        String pyproject = buildFileText(rel, "pyproject.toml");
+        String setupCode = stripPythonCommentsAndStrings(setupPy);
+        String cfgCode = stripHashComments(setupCfg);
+        String tomlCode = stripHashComments(pyproject);
+
+        // Native build backends declared for building this sdist.
+        String buildSystem = tomlSection(tomlCode, "build-system");
+        String[] nativeBackends = {"maturin", "setuptools-rust", "setuptools_rust",
+                "scikit-build", "scikit_build", "meson-python", "meson_python"};
+        for (String backend : nativeBackends) {
+            if (buildSystem.contains(backend)) return "build backend " + backend;
+        }
+        if (tomlCode.contains("[tool.maturin]") || tomlCode.contains("[tool.scikit-build]")
+                || tomlCode.contains("[tool.meson-python]")) {
+            return "native build configuration in pyproject.toml";
+        }
+        // Extensions actually declared in setup.py / setup.cfg.
+        if (declaresExtensions(setupCode) || declaresExtensions(cfgCode)) {
+            return "setup declares compiled extensions";
+        }
+        if (!hasOptionalExtensionFallback(setupCode)
+                && (setupCode.contains("rustextension") || setupCode.contains("cffi_modules")
+                || setupCode.contains("cythonize("))) {
+            return "setup builds a compiled extension";
+        }
+        // Native sources only matter if the build config uses them.
+        String buildText = setupCode + "\n" + cfgCode + "\n" + tomlCode;
+        for (String p : rel.keySet()) {
+            String low = p.toLowerCase(Locale.US);
+            if (isNonImportablePath(low)) continue;
+            boolean nativeSource = low.endsWith(".rs") || low.endsWith(".pyx")
+                    || low.endsWith(".pxd") || low.endsWith("cargo.toml")
+                    || low.endsWith(".c") || low.endsWith(".cpp")
+                    || low.endsWith(".cc") || low.endsWith(".cxx");
+            if (!nativeSource) continue;
+            String base = low.substring(low.lastIndexOf('/') + 1);
+            if (buildText.contains(base) || buildText.contains(low)) {
+                return "build compiles " + p;
+            }
+            // A Cargo workspace at the root with a maturin/setuptools-rust
+            // style layout but no backend line we recognized.
+            if (low.equals("cargo.toml") && buildText.contains("rust")) {
+                return "Rust build (Cargo.toml)";
+            }
+        }
+        return null;
+    }
+
+    private static boolean isNonImportablePath(String lowPath) {
+        String[] seg = lowPath.split("/");
+        for (String part : seg) {
+            if (part.equals("tests") || part.equals("test") || part.equals("testing")
+                    || part.equals("examples") || part.equals("example")
+                    || part.equals("docs") || part.equals("doc")
+                    || part.equals("benchmarks") || part.equals("benchmark")
+                    || part.equals("samples") || part.equals("__pycache__")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String buildFileText(Map<String, byte[]> rel, String name) {
+        byte[] content = rel.get(name);
+        if (content == null) {
+            // src layout still keeps build files at the sdist root, but be
+            // forgiving about one extra folder level.
+            for (Map.Entry<String, byte[]> e : rel.entrySet()) {
+                if (e.getKey().endsWith("/" + name)) { content = e.getValue(); break; }
+            }
+        }
+        return content == null ? ""
+                : new String(content, StandardCharsets.UTF_8).toLowerCase(Locale.US);
+    }
+
+    /** True when setup code declares a non-empty compiled extension list. */
+    private static boolean declaresExtensions(String code) {
+        if (code.isEmpty()) return false;
+        // Optional accelerator with a pure-Python fallback, e.g.
+        //   try: ext_modules = [Extension(...)]
+        //   except Exception: ext_modules = []
+        // Installing the .py files works, so do not reject it.
+        if (hasOptionalExtensionFallback(code)) return false;
+        if (Pattern.compile("\\bextension\\s*\\(").matcher(code).find()) return true;
+        Matcher m = Pattern.compile("ext_modules\\s*=\\s*([^\\n\\]]*)").matcher(code);
+        while (m.find()) {
+            String value = m.group(1).trim();
+            // ext_modules=[] / None / () means pure Python.
+            if (!value.isEmpty() && !value.startsWith("[]") && !value.startsWith("()")
+                    && !value.startsWith("none")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasOptionalExtensionFallback(String code) {
+        return code.contains("except")
+                && Pattern.compile("ext_modules\\s*=\\s*(\\[\\]|none|\\(\\))")
+                        .matcher(code).find();
+    }
+
+    /** Remove # comments (setup.cfg / pyproject.toml), keep the rest. */
+    private static String stripHashComments(String text) {
+        if (text == null || text.isEmpty()) return "";
+        StringBuilder out = new StringBuilder(text.length());
+        for (String line : text.split("\n", -1)) {
+            int hash = line.indexOf('#');
+            out.append(hash >= 0 ? line.substring(0, hash) : line).append('\n');
+        }
+        return out.toString();
+    }
+
+    /**
+     * Remove comments and string literals from setup.py so prose in a
+     * long_description (e.g. the word "extension") cannot trigger the
+     * native check. Importable names/keywords outside strings remain.
+     */
+    private static String stripPythonCommentsAndStrings(String text) {
+        if (text == null || text.isEmpty()) return "";
+        StringBuilder out = new StringBuilder(text.length());
+        int i = 0;
+        int n = text.length();
+        while (i < n) {
+            char c = text.charAt(i);
+            if (c == '#') {
+                while (i < n && text.charAt(i) != '\n') i++;
+            } else if (c == '"' || c == '\'') {
+                boolean triple = i + 2 < n && text.charAt(i + 1) == c
+                        && text.charAt(i + 2) == c;
+                if (triple) {
+                    i += 3;
+                    while (i + 2 < n && !(text.charAt(i) == c
+                            && text.charAt(i + 1) == c && text.charAt(i + 2) == c)) i++;
+                    i = Math.min(n, i + 3);
+                } else {
+                    i++;
+                    while (i < n && text.charAt(i) != c && text.charAt(i) != '\n') {
+                        if (text.charAt(i) == '\\') i++;
+                        i++;
+                    }
+                    i = Math.min(n, i + 1);
+                }
+                out.append("\"\"");
+            } else {
+                out.append(c);
+                i++;
+            }
+        }
+        return out.toString();
+    }
+
+    /** Extract one [section] body from TOML text (already lowercased). */
+    private static String tomlSection(String toml, String section) {
+        String header = "[" + section + "]";
+        int start = toml.indexOf(header);
+        if (start < 0) return "";
+        int bodyStart = start + header.length();
+        int next = toml.indexOf("\n[", bodyStart);
+        return next < 0 ? toml.substring(bodyStart) : toml.substring(bodyStart, next);
+    }
+
+    /**
      * Pure-Python sdist install (no wheel on PyPI, e.g. pyaes): unpack,
      * refuse C extensions, copy package dirs (with __init__.py) and
      * top-level modules from the root or src/ layout, synthesize
@@ -665,37 +867,12 @@ public final class PipInstaller {
             String p = prefix.isEmpty() ? e.getKey() : e.getKey().substring(prefix.length());
             if (!p.isEmpty()) rel.put(p, e.getValue());
         }
-        for (String p : rel.keySet()) {
-            String low = p.toLowerCase(Locale.US);
-            if (low.endsWith(".so") || low.endsWith(".pyd") || low.endsWith(".dll")) {
-                throw new Exception("pip: " + name + " contains native code and cannot be "
-                        + "installed at runtime on Android. It must be bundled into LeafHost.");
-            }
-        }
-        // Reject native builds: C/Rust/Cython sources or build backends.
-        for (String p : rel.keySet()) {
-            String low = p.toLowerCase(Locale.US);
-            if (low.endsWith(".rs") || low.endsWith(".pyx") || low.endsWith(".pxd")
-                    || low.endsWith("cargo.toml")) {
-                throw new Exception("pip: " + name + " is a native package with no pure-Python "
-                        + "build for Android/Python 3.13, so it cannot be installed at runtime. "
-                        + "It must be bundled into LeafHost at build time; request it from "
-                        + "J4K iTeach support.");
-            }
-        }
-        for (String buildFile : new String[]{"setup.py", "pyproject.toml", "setup.cfg"}) {
-            byte[] content = rel.get(buildFile);
-            if (content == null) continue;
-            String s = new String(content, StandardCharsets.UTF_8).toLowerCase(Locale.US);
-            if (s.contains("ext_modules") || s.contains("extension(")
-                    || s.contains("maturin") || s.contains("setuptools-rust")
-                    || s.contains("setuptools_rust") || s.contains("cython")
-                    || s.contains("meson-python") || s.contains("scikit-build")) {
-                throw new Exception("pip: " + name + " is a native package with no pure-Python "
-                        + "build for Android/Python 3.13, so it cannot be installed at runtime. "
-                        + "It must be bundled into LeafHost at build time; request it from "
-                        + "J4K iTeach support.");
-            }
+        String nativeReason = nativeSdistReason(rel);
+        if (nativeReason != null) {
+            throw new Exception("pip: " + name + " is a native package (" + nativeReason
+                    + ") with no pure-Python build for Android/Python 3.13, so it cannot "
+                    + "be installed at runtime. It must be bundled into LeafHost at build "
+                    + "time; request it from J4K iTeach support.");
         }
         String root = "";
         boolean srcLayout = false;
@@ -919,9 +1096,26 @@ public final class PipInstaller {
         return true;
     }
 
+    /**
+     * Android JSONObject.optString coerces JSON null to the string
+     * "null" (PyPI sends requires_python: null for pytz etc.), so every
+     * metadata string read goes through here: JSON null/missing becomes
+     * the fallback, never the literal text "null".
+     */
+    private static String optStr(JSONObject o, String key, String fallback) {
+        if (o == null || o.isNull(key)) return fallback;
+        String v = optStr(o, key, fallback);
+        return v == null || "null".equals(v) ? fallback : v;
+    }
+
     private static boolean requiresPythonOk(String spec) {
-        if (spec == null || spec.trim().isEmpty()) return true;
-        return satisfies("3.13.0", spec.trim());
+        if (spec == null) return true;
+        String s = spec.trim();
+        // null/empty requires_python means "any Python" on PyPI.
+        if (s.isEmpty() || s.equalsIgnoreCase("null")) return true;
+        // Unparseable spec (no version number): do not block the install.
+        if (!s.matches(".*[0-9].*")) return true;
+        return satisfies("3.13.0", s);
     }
 
     static int compareVersions(String a, String b) {
@@ -1147,7 +1341,7 @@ public final class PipInstaller {
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(90000);
             conn.setInstanceFollowRedirects(false);
-            conn.setRequestProperty("User-Agent", "LeafHost/0.4.0 (Android; pip installer)");
+            conn.setRequestProperty("User-Agent", "LeafHost/0.4.2 (Android; pip installer)");
             conn.setRequestProperty("Accept", json ? "application/json" : "*/*");
             int code = conn.getResponseCode();
             if (code >= 300 && code < 400) {

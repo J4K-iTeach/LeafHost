@@ -62,7 +62,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * LeafHost V0.4.0 - local bot hosting on this phone. Platform safety
+ * LeafHost V0.4.2 - local bot hosting on this phone. Platform safety
  * review is handled by LeafHost moderators, as disclosed in the Privacy Policy.
  * Programmatic native Views, compact dark-emerald UI matching the preview:
  * Home / Bots / Logs / Database / Settings, real bot avatars, live logs.
@@ -2602,7 +2602,7 @@ public class MainActivity extends Activity {
         alp.topMargin = dp(16);
         about.setLayoutParams(alp);
         about.addView(text("ABOUT", 12, Ui.accent(), true));
-        about.addView(pad(text("LeafHost V0.4.0", 15, Ui.text(this), true), 0, 6, 0, 0));
+        about.addView(pad(text("LeafHost V0.4.2", 15, Ui.text(this), true), 0, 6, 0, 0));
         about.addView(text("Local bot hosting on your phone.\nPowered by J4K iTeach, Inc.",
                 13, Ui.muted(this), false));
         about.addView(pad(text("Runtimes: Python 3.13 with pip, Node.js 18 + TypeScript "
@@ -2945,10 +2945,10 @@ public class MainActivity extends Activity {
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(10000);
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
-                conn.setRequestProperty("User-Agent", "LeafHost/0.4.0");
+                conn.setRequestProperty("User-Agent", "LeafHost/0.4.2");
                 int code = conn.getResponseCode();
                 if (code == 404) {
-                    runOnUiThread(() -> toast("No public release yet. You are on V0.4.0."));
+                    runOnUiThread(() -> toast("No public release yet. You are on V0.4.2."));
                     return;
                 }
                 BufferedReader br = new BufferedReader(
@@ -2963,7 +2963,7 @@ public class MainActivity extends Activity {
                         "https://github.com/J4K-iTeach/LeafHost/releases");
                 runOnUiThread(() -> new AlertDialog.Builder(this)
                         .setTitle("LeafHost Update")
-                        .setMessage("Latest release: " + tag + "\nInstalled: V0.4.0")
+                        .setMessage("Latest release: " + tag + "\nInstalled: V0.4.2")
                         .setPositiveButton("Open release", (d, w) ->
                                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(html))))
                         .setNegativeButton("Later", null)
@@ -3045,7 +3045,7 @@ public class MainActivity extends Activity {
             + "Keep bot tokens secret. Never share them in code, logs, or screenshots.\n\n";
 
     private static final String PRIVACY_TEXT =
-            "LeafHost Privacy Policy (V0.4.0)\n\n"
+            "LeafHost Privacy Policy (V0.4.2)\n\n"
             + "No login is required. Your identity is a random LeafHost ID generated on this device. Losing the device, clearing app data, or performing a factory reset removes the identity unless you restore a backup containing it.\n\n"
             + "What stays on your phone: your bot code, environment secrets and tokens, local databases, logs, and installed packages. Environment secrets are never uploaded and are excluded from backups unless you explicitly enable that option.\n\n"
             + "Activity information: LeafHost records basic activity on this device, such as bots created, started, stopped, or crashed, packages installed, files imported or exported, and permission or backup changes, together with timestamps, your LeafHost ID, and bot name, language, and running state. When the LeafHost safety service is connected, this information may be sent to that service so that LeafHost moderators can review platform activity and enforce the rules. You may view and export your activity log in Settings.\n\n"
@@ -3055,7 +3055,7 @@ public class MainActivity extends Activity {
             + "Powered by J4K iTeach, Inc.\n\n";
 
     private static final String TERMS_TEXT =
-            "LeafHost Terms of Use (V0.4.0)\n\n"
+            "LeafHost Terms of Use (V0.4.2)\n\n"
             + "LeafHost is local hosting software. Your bots run on your phone using your processor, memory, storage, battery, and internet connection. Closing or swiping the app away does not stop running bots. Bots stop when you stop them, use Force Stop, the phone is off or out of battery, or there is no internet. Continuous uptime is not guaranteed.\n\n"
             + "No login is required. Your LeafHost ID is your identity, and you are responsible for keeping your device, backup folder, and bot tokens secure. A lost identity cannot be recovered without your backup.\n\n"
             + "Acceptable use: illegal activity, scams, phishing, stolen tokens or accounts, spam, malware, harassment, copyright abuse, and ban evasion are prohibited. You must follow the terms of Telegram, Discord, and every other platform your bots use. You are responsible for your bots and code, and you should only run code that you trust.\n\n"

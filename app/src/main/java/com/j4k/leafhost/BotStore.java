@@ -948,8 +948,19 @@ public final class BotStore {
             + "app = Application.builder().token(TOKEN).build()\n"
             + "app.add_handler(CommandHandler('start', start))\n"
             + "app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, echo))\n"
+            + "# LeafHost bots run in a worker thread, where OS signal handlers\n"
+            + "# are not allowed. stop_signals=None avoids the set_wakeup_fd\n"
+            + "# crash; the watcher below stops polling via LEAFHOST_STOP.\n"
+            + "import asyncio\n"
+            + "async def _watch_stop(application):\n"
+            + "    while not should_stop():\n"
+            + "        await asyncio.sleep(1)\n"
+            + "    application.stop_running()\n"
+            + "async def _post_init(application):\n"
+            + "    application.create_task(_watch_stop(application))\n"
+            + "app.post_init = _post_init\n"
             + "print('OK Telegram bot starting (polling)')\n"
-            + "app.run_polling()\n";
+            + "app.run_polling(stop_signals=None, close_loop=False)\n";
 
     private static final String DISCORD = HEADER
             + "# Discord bot (discord.py). Install it first: Pkgs tab > discord.py\n"
@@ -967,9 +978,22 @@ public final class BotStore {
             + "intents = discord.Intents.default()\n"
             + "intents.message_content = True\n"
             + "client = discord.Client(intents=intents)\n\n"
+            + "# LeafHost stop watcher: bots run in a worker thread (no OS\n"
+            + "# signal handlers), so stop via the LEAFHOST_STOP event.\n"
+            + "import asyncio\n"
+            + "_stop_watcher_started = False\n"
+            + "async def _watch_stop():\n"
+            + "    await client.wait_until_ready()\n"
+            + "    while not should_stop():\n"
+            + "        await asyncio.sleep(1)\n"
+            + "    await client.close()\n\n"
             + "@client.event\n"
             + "async def on_ready():\n"
-            + "    print('OK Discord connected as ' + str(client.user))\n\n"
+            + "    print('OK Discord connected as ' + str(client.user))\n"
+            + "    global _stop_watcher_started\n"
+            + "    if not _stop_watcher_started:\n"
+            + "        _stop_watcher_started = True\n"
+            + "        asyncio.create_task(_watch_stop())\n\n"
             + "@client.event\n"
             + "async def on_message(message):\n"
             + "    if message.author == client.user:\n"
@@ -977,6 +1001,7 @@ public final class BotStore {
             + "    print('MSG ' + message.content[:80])\n"
             + "    if message.content.startswith('!hello'):\n"
             + "        await message.channel.send('Hello from LeafHost (local phone hosting).')\n\n"
+            + "# Signal handlers are guarded by the LeafHost runner (worker thread).\n"
             + "client.run(TOKEN)\n";
 
     private static final String ECHO = HEADER

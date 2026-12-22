@@ -9,6 +9,7 @@ Engine in Settings restarts the app process).
 
 import json
 import os
+import signal
 import runpy
 import sys
 import threading
@@ -63,6 +64,73 @@ class _LogRouter:
         return False
 
 
+# ---- signal guards for non-main bot threads -------------------------------
+# Bots run in worker threads of the shared embedded interpreter, never in
+# the main thread. CPython only allows signal.set_wakeup_fd / signal.signal
+# in the main thread, and asyncio's Unix loop raises RuntimeError from
+# add_signal_handler elsewhere -- which crashed python-telegram-bot's
+# run_polling() (and can hit discord.py / pyrogram / telethon) on device.
+# These thread-aware guards are installed once for the whole interpreter:
+# calls from the main thread behave exactly as stock, calls from a bot
+# thread become safe no-ops. They are deliberately NOT restored per bot,
+# because other bots may still be running in the shared interpreter.
+# Stopping a bot still works through the LEAFHOST_STOP event, not signals.
+_signal_guards_installed = False
+
+
+def _is_main_thread():
+    return threading.current_thread() is threading.main_thread()
+
+
+def _install_signal_guards():
+    global _signal_guards_installed
+    if _signal_guards_installed:
+        return
+    _signal_guards_installed = True
+    orig_set_wakeup_fd = signal.set_wakeup_fd
+    orig_signal = signal.signal
+
+    def guarded_set_wakeup_fd(fd, *, warn_on_full_buffer=True):
+        if not _is_main_thread():
+            return -1
+        return orig_set_wakeup_fd(fd, warn_on_full_buffer=warn_on_full_buffer)
+
+    def guarded_signal(signalnum, handler):
+        if not _is_main_thread():
+            # Pretend the previous handler was the default; libraries only
+            # use the return value to restore it later, which is also a
+            # guarded no-op from a bot thread.
+            return signal.SIG_DFL
+        return orig_signal(signalnum, handler)
+
+    signal.set_wakeup_fd = guarded_set_wakeup_fd
+    signal.signal = guarded_signal
+    try:
+        import asyncio
+        import asyncio.unix_events as unix_events
+
+        loop_cls = unix_events._UnixSelectorEventLoop
+        orig_add = loop_cls.add_signal_handler
+        orig_remove = loop_cls.remove_signal_handler
+
+        def guarded_add_signal_handler(self, sig, callback, *args):
+            if not _is_main_thread():
+                return None
+            return orig_add(self, sig, callback, *args)
+
+        def guarded_remove_signal_handler(self, sig):
+            if not _is_main_thread():
+                return False
+            return orig_remove(self, sig)
+
+        loop_cls.add_signal_handler = guarded_add_signal_handler
+        loop_cls.remove_signal_handler = guarded_remove_signal_handler
+    except Exception:
+        # No Unix event loop class (e.g. non-POSIX): the signal.* guards
+        # above still cover set_wakeup_fd/signal.signal callers.
+        pass
+
+
 def _emit(callback, bot_id, level, message):
     try:
         callback.onLog(bot_id, level, str(message))
@@ -102,6 +170,7 @@ def stop_bot(bot_id):
 def start_bot(bot_id, folder, env_json, callback, entry="main.py"):
     """Start the entry file inside a structured bot project folder."""
     _install_router()
+    _install_signal_guards()
     with _lock:
         existing = _bots.get(bot_id)
         if existing and existing["thread"].is_alive():
@@ -119,6 +188,7 @@ def start_bot(bot_id, folder, env_json, callback, entry="main.py"):
 
 
 def _run(bot_id, folder, env_json, callback, stop_event, entry="main.py"):
+    _install_signal_guards()
     _thread_bot[threading.get_ident()] = (bot_id, callback)
     error = ""
     try:

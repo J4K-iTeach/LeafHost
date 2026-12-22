@@ -1,0 +1,1 @@
+V0.4.1: Fixed pip installs failing for packages like pytz whose PyPI metadata has no Python version restriction (requires_python null was read as the text "null" and rejected). Null metadata is now handled correctly everywhere, and Python-version errors show the actual requirement.
