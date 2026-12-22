@@ -239,6 +239,7 @@ public final class BotStore {
                 String name = entry.getName().replace('\\', '/');
                 if (entry.isDirectory() || name.contains("..") || name.startsWith("/")) continue;
                 if (name.contains("node_modules/")) continue; // keep imports lite
+                if (name.contains(".leafhost-packages/")) continue; // reinstall via pip
                 byte[] data = readAll(zip, 20 * 1024 * 1024);
                 total += data.length;
                 if (total > 50L * 1024 * 1024) throw new Exception("Zip too large (50 MB limit)");
@@ -317,6 +318,10 @@ public final class BotStore {
         if (kids == null) return;
         for (File k : kids) {
             if (k.isDirectory()) {
+                if (PipInstaller.PACKAGES_DIR.equals(k.getName())
+                        || "node_modules".equals(k.getName())
+                        || "libs".equals(k.getName())
+                        || ".dex-opt".equals(k.getName())) continue;
                 zipDir(zip, k, prefix + k.getName() + "/");
             } else if (!k.getName().equals("logs.txt") && !k.getName().equals("logs.1.txt")) {
                 zip.putNextEntry(new ZipEntry(prefix + k.getName()));
@@ -354,6 +359,14 @@ public final class BotStore {
             if (out.size() > cap) throw new Exception("File too large");
         }
         return out.toByteArray();
+    }
+
+    public static long dirSize(File dir) {
+        long total = 0;
+        File[] kids = dir == null ? null : dir.listFiles();
+        if (kids == null) return 0;
+        for (File k : kids) total += k.isDirectory() ? dirSize(k) : k.length();
+        return total;
     }
 
     public static String humanSize(long bytes) {

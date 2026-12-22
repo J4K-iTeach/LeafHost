@@ -58,6 +58,7 @@ public final class BotEngine {
                 }
             }
             LogStore.add(botId, lvl, msg);
+            floodCheck(botId);
         }
 
         public void onExit(String botId, String error) {
@@ -66,6 +67,10 @@ public final class BotEngine {
             st.running = false;
             if (error != null && !error.isEmpty()) st.lastError = error;
             persistRunning();
+            if (error != null && !error.isEmpty() && appCtx != null) {
+                ActivityLog.record(appCtx, "bot_crashed", botId,
+                        LogStore.mask(error));
+            }
             boolean autoRestart = appCtx != null
                     && Ui.prefs(appCtx).getBoolean("auto_restart", true);
             if (!wasStop && error != null && !error.isEmpty() && autoRestart
@@ -86,6 +91,41 @@ public final class BotEngine {
     }
 
     private static final Callback CALLBACK = new Callback();
+
+    // Resource guard: a bot flooding >600 log lines/minute is stopped so it
+    // cannot drain battery/storage or bury real logs.
+    private static final Map<String, long[]> FLOOD = new ConcurrentHashMap<>();
+    public static void floodCheck(String botId) {
+        if (botId == null || "leafhost".equals(botId) || appCtx == null) return;
+        long now = System.currentTimeMillis();
+        long[] w = FLOOD.get(botId);
+        if (w == null || now - w[0] > 60000) {
+            FLOOD.put(botId, new long[]{now, 1});
+            return;
+        }
+        if (++w[1] == 601) {
+            LogStore.add(botId, "ERROR",
+                    "Log flood guard: bot stopped (>600 log lines/minute). "
+                    + "Fix the loop, then start it again.");
+            ActivityLog.record(appCtx, "bot_flood_stopped", botId, "");
+            BotStore.Bot bot = BotStore.get(appCtx, botId);
+            if (bot != null) MAIN.post(() -> stop(appCtx, bot));
+        }
+    }
+
+    /** Scheduled restart: per-bot interval hours in prefs (0 = off). */
+    public static void checkScheduledRestarts(Context c) {
+        init(c);
+        for (BotStore.Bot bot : BotStore.list(appCtx)) {
+            int hours = Ui.prefs(appCtx).getInt("sched_restart_" + bot.id, 0);
+            if (hours <= 0 || !isRunning(bot.id)) continue;
+            if (uptimeMs(bot.id) > hours * 3600000L) {
+                LogStore.add(bot.id, "WARN", "Scheduled restart (" + hours + "h)");
+                ActivityLog.record(appCtx, "bot_scheduled_restart", bot.id, hours + "h");
+                restart(appCtx, bot);
+            }
+        }
+    }
 
     public static synchronized void init(Context c) {
         appCtx = c.getApplicationContext();
@@ -246,6 +286,14 @@ public final class BotEngine {
 
     public static void start(Context c, BotStore.Bot bot, boolean isRestart) {
         init(c);
+        if (Identity.isBanned(appCtx)) {
+            LogStore.add(bot.id, "ERROR", "This LeafHost ID is "
+                    + (Identity.isPermanentBan(appCtx) ? "permanently banned" : "suspended")
+                    + ". Bots cannot start. See Settings for appeal info.");
+            return;
+        }
+        ActivityLog.record(appCtx, isRestart ? "bot_restarted" : "bot_started",
+                bot.id, bot.name + " (" + bot.languageLabel() + ")");
         if ("php".equals(bot.language) || "go".equals(bot.language)) {
             LogStore.add(bot.id, "WARN", bot.languageLabel()
                     + " runtime module is coming in a later LeafHost phase. "
@@ -276,6 +324,10 @@ public final class BotEngine {
         }
         State st = state(bot.id);
         if (st.running) return;
+        if (!PipInstaller.requirementsUpToDate(bot.dir)) {
+            LogStore.add(bot.id, "WARN", "requirements.txt found but not installed yet. "
+                    + "Open this bot > Packages > Install requirements, then restart.");
+        }
         STOP_REQUESTED.remove(bot.id);
         if (!isRestart) st.restarts = 0;
         BotStore.ensureDb(bot.dir);
@@ -305,6 +357,7 @@ public final class BotEngine {
 
     public static void stop(Context c, BotStore.Bot bot) {
         init(c);
+        ActivityLog.record(appCtx, "bot_stopped", bot.id, bot.name);
         if ("node".equals(bot.language) || "typescript".equals(bot.language)) {
             java.util.Set<String> desired = readDesired();
             desired.remove(bot.id);

@@ -56,18 +56,19 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * LeafHost V0.2 - local bot hosting on this phone.
+ * LeafHost V0.3.1 - local bot hosting on this phone (public user app;
+ * Owner/Moderator moderation lives in a separate private LeafHost Admin app).
  * Programmatic native Views, compact dark-emerald UI matching the preview:
  * Home / Bots / Logs / Database / Settings, real bot avatars, live logs.
  */
 public class MainActivity extends Activity {
 
     private static final int TAB_HOME = 0, TAB_BOTS = 1, TAB_LOGS = 2, TAB_DB = 3, TAB_SETTINGS = 4;
-    private static final int REQ_IMPORT = 41, REQ_EXPORT_ZIP = 42, REQ_EXPORT_DB = 43, REQ_NOTIF = 44;
+    private static final int REQ_IMPORT = 41, REQ_EXPORT_ZIP = 42, REQ_EXPORT_DB = 43, REQ_NOTIF = 44, REQ_BACKUP_TREE = 45;
 
     private int tab = TAB_HOME;
     private String detailBotId = null;
-    private int detailTab = 0; // 0 overview, 1 code, 2 env, 3 files
+    private int detailTab = 0; // 0 overview, 1 code, 2 env, 3 files, 4 packages (python)
     private String logsBotFilter = null; // null = All
     private boolean logsPaused = false;
     private boolean logsAutoScroll = true;
@@ -82,12 +83,32 @@ public class MainActivity extends Activity {
     private int lastRunningCount = -1;
     private BotStore.Bot pendingExportBot;
     private BotStore.Bot pendingExportDbBot;
+    private String overlay = null; // permissions / activity
+    private String botSearch = "";
+    private int botSort = 0; // 0 created, 1 name, 2 running first, 3 size
 
     // ------------------------------------------------------------------ life
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         BotEngine.init(this);
+        Identity.leafHostId(this);
+        // User-side relay sync (register/activity/bots/status/review upload).
+        // Offline no-op until Identity.RELAY_URL is set; refresh the UI if
+        // the relay status changed our ban state while we were away.
+        final String statusBefore = Identity.state(this) + "|" + Identity.statusReason(this);
+        RelayClient.syncNow(this, () -> runOnUiThread(() -> {
+            boolean statusChanged = !statusBefore.equals(
+                    Identity.state(this) + "|" + Identity.statusReason(this));
+            if (!statusChanged) return;
+            if (Identity.isBanned(this) && tab != TAB_SETTINGS) {
+                detailBotId = null;
+                overlay = null;
+                showTab(tab);
+            } else if (overlay == null && detailBotId == null) {
+                showTab(tab, true);
+            }
+        }));
         buildShell();
         showTab(TAB_HOME);
         if (Build.VERSION.SDK_INT >= 33
@@ -97,6 +118,10 @@ public class MainActivity extends Activity {
         }
         if (!Ui.prefs(this).getBoolean("acceptable_use_accepted", false)) {
             showAcceptableUse(true);
+        } else if (!Ui.prefs(this).getBoolean("permissions_onboarded", false)) {
+            showOverlay("permissions");
+        } else {
+            maybeOfferRestore();
         }
         ticker = new Runnable() {
             @Override public void run() {
@@ -105,14 +130,20 @@ public class MainActivity extends Activity {
                 if (detailBotId == null && (tab == TAB_HOME || tab == TAB_BOTS)
                         && running != lastRunningCount) {
                     lastRunningCount = running;
-                    showTab(tab, true);
-                } else if (detailBotId == null && tab == TAB_LOGS && !logsPaused) {
+                    if (overlay == null) showTab(tab, true);
+                } else if (detailBotId == null && overlay == null && tab == TAB_LOGS && !logsPaused) {
                     renderLogs(false);
                 }
-                handler.postDelayed(this, 2000);
+                BotEngine.checkScheduledRestarts(MainActivity.this);
+            handler.postDelayed(this, 2000);
             }
         };
         handler.postDelayed(ticker, 2000);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if ("permissions".equals(overlay)) showOverlay("permissions");
     }
 
     @Override protected void onDestroy() {
@@ -121,7 +152,10 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (detailBotId != null) {
+        if (overlay != null) {
+            overlay = null;
+            showTab(TAB_SETTINGS);
+        } else if (detailBotId != null) {
             detailBotId = null;
             showTab(TAB_BOTS);
         } else if (tab != TAB_HOME) {
@@ -216,6 +250,14 @@ public class MainActivity extends Activity {
 
     private void showTab(int t, boolean keepScroll) {
         tab = t;
+        overlay = null;
+        if (Identity.isBanned(this) && t != TAB_SETTINGS) {
+            buildNav();
+            refreshLivePill();
+            content.removeAllViews();
+            content.addView(bannedScreen());
+            return;
+        }
         buildNav();
         refreshLivePill();
         content.removeAllViews();
@@ -347,9 +389,45 @@ public class MainActivity extends Activity {
         }), weightLp());
         col.addView(actions);
 
+        LinearLayout searchRow = row();
+        searchRow.setPadding(0, dp(12), 0, 0);
+        EditText search = editorBox();
+        search.setHint("Search bots");
+        search.setSingleLine(true);
+        search.setText(botSearch);
+        search.setSelection(botSearch.length());
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence q, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence q, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable q) {
+                if (!q.toString().equals(botSearch)) {
+                    botSearch = q.toString();
+                    handler.postDelayed(() -> { if (tab == TAB_BOTS && detailBotId == null) showTab(TAB_BOTS, true); }, 350);
+                }
+            }
+        });
+        searchRow.addView(search, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        searchRow.addView(spacer(8));
+        String[] sortNames = {"Sort: Created", "Sort: Name", "Sort: Running", "Sort: Size"};
+        searchRow.addView(ghostBtn(sortNames[botSort], v -> {
+            botSort = (botSort + 1) % sortNames.length;
+            showTab(TAB_BOTS, true);
+        }));
+        col.addView(searchRow);
+
         List<BotStore.Bot> bots = BotStore.list(this);
+        String q = botSearch.trim().toLowerCase(Locale.US);
+        if (!q.isEmpty()) {
+            bots.removeIf(b -> !(b.name + " " + b.platform + " " + b.languageLabel())
+                    .toLowerCase(Locale.US).contains(q));
+        }
+        if (botSort == 1) bots.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
+        else if (botSort == 2) bots.sort((a, b) -> Boolean.compare(
+                BotEngine.isRunning(b.id), BotEngine.isRunning(a.id)));
+        else if (botSort == 3) bots.sort((a, b) -> Long.compare(
+                BotStore.dirSize(b.dir), BotStore.dirSize(a.dir)));
         if (bots.isEmpty()) {
-            col.addView(emptyCard("No bots yet."));
+            col.addView(emptyCard(q.isEmpty() ? "No bots yet." : "No bots match search."));
         } else {
             for (BotStore.Bot b : bots) col.addView(botCard(b));
         }
@@ -367,7 +445,8 @@ public class MainActivity extends Activity {
         LinearLayout mid = column();
         mid.setPadding(dp(12), 0, dp(8), 0);
         mid.addView(text(b.name, 16, Ui.text(this), true));
-        mid.addView(text(b.platform + " · " + b.languageLabel() + " · " + b.mainFile().getName(), 13, Ui.muted(this), false));
+        mid.addView(text(b.platform + " · " + b.languageLabel() + " · " + b.mainFile().getName()
+                + " · " + BotStore.humanSize(BotStore.dirSize(b.dir)), 13, Ui.muted(this), false));
         r.addView(mid, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
         LinearLayout right = column();
@@ -410,6 +489,7 @@ public class MainActivity extends Activity {
     }
 
     private void showCreateBot() {
+        if (Identity.isBanned(this)) { toast("Banned/suspended: cannot create bots"); return; }
         String[] options = {
                 "Telegram Bot (Python)",
                 "Discord Webhook Bot (Python)",
@@ -449,6 +529,8 @@ public class MainActivity extends Activity {
                                     BotStore.Bot bot = BotStore.create(this, name, platform,
                                             template, language, BotStore.templateCode(template));
                                     LogStore.add(bot.id, "OK", "Bot created from " + template + " template");
+                                    ActivityLog.record(this, "bot_created", bot.id, bot.name + " (" + language + ")");
+                                    BackupManager.scheduleAutoBackup(this);
                                     openDetail(bot.id);
                                 } catch (Exception e) {
                                     toast("Create failed: " + e.getMessage());
@@ -515,7 +597,8 @@ public class MainActivity extends Activity {
         }), weightLp());
         col.addView(controls);
 
-        String[] tabs = {"Overview", "Code", "Env", "Files"};
+        String[] tabs = {"Overview", "Code", "Env", "Files", "Pkgs"};
+        if (detailTab >= tabs.length) detailTab = 0;
         LinearLayout tabRow = row();
         tabRow.setPadding(0, dp(14), 0, dp(4));
         for (int i = 0; i < tabs.length; i++) {
@@ -531,6 +614,7 @@ public class MainActivity extends Activity {
         if (detailTab == 1) col.addView(codeEditor(b));
         else if (detailTab == 2) col.addView(envEditor(b));
         else if (detailTab == 3) col.addView(filesList(b));
+        else if (detailTab == 4) col.addView(packagesView(b));
         else col.addView(overview(b));
 
         content.addView(scrollOf(col));
@@ -542,13 +626,14 @@ public class MainActivity extends Activity {
         info.addView(text("OVERVIEW", 12, Ui.accent(), true));
         info.addView(infoLine("Platform", b.platform));
         info.addView(infoLine("Language", b.languageLabel()));
-        info.addView(infoLine("Runtime", "python".equals(b.language) ? "Python 3.13 (local, stdlib)"
+        info.addView(infoLine("Runtime", "python".equals(b.language) ? "Python 3.13 (local, pip in Pkgs tab)"
                 : "node".equals(b.language) ? "Node.js 18 (local, stdlib)"
                 : "typescript".equals(b.language) ? "TypeScript via Sucrase on Node.js 18"
                 : "java".equals(b.language) ? "Java dex jar (classes.dex)"
                 : b.languageLabel() + " runtime module coming"));
         info.addView(infoLine("Folder", "bots/" + b.id));
         info.addView(infoLine("Database", "data.db · " + BotStore.humanSize(b.dbFile().length())));
+        info.addView(infoLine("Storage", BotStore.humanSize(BotStore.dirSize(b.dir)) + " total"));
         info.addView(infoLine("Status", BotEngine.isRunning(b.id)
                 ? "Running · uptime " + BotEngine.uptimeText(b.id) : "Stopped"));
         String err = BotEngine.state(b.id).lastError;
@@ -556,6 +641,22 @@ public class MainActivity extends Activity {
             info.addView(pad(text("Last error:\n" + LogStore.mask(err), 12, 0xFFF87171, false), 0, 8, 0, 0));
         }
         col.addView(info);
+
+        int sched = Ui.prefs(this).getInt("sched_restart_" + b.id, 0);
+        LinearLayout schedRow = row();
+        schedRow.setPadding(0, dp(12), 0, 0);
+        schedRow.addView(ghostBtn("Scheduled restart: " + (sched == 0 ? "Off" : "every " + sched + "h"), v -> {
+            int[] options = {0, 6, 12, 24};
+            int cur = Ui.prefs(this).getInt("sched_restart_" + b.id, 0);
+            int next = options[0];
+            for (int i = 0; i < options.length; i++) {
+                if (options[i] == cur) next = options[(i + 1) % options.length];
+            }
+            Ui.prefs(this).edit().putInt("sched_restart_" + b.id, next).apply();
+            toast(next == 0 ? "Scheduled restart off" : "Restart every " + next + "h");
+            openDetail(b.id);
+        }), weightLp());
+        col.addView(schedRow);
 
         col.addView(pad(text("Recent Logs", 16, Ui.text(this), true), 0, 16, 0, 8));
         col.addView(logBox(LogStore.snapshot(b.id), 8));
@@ -585,7 +686,9 @@ public class MainActivity extends Activity {
                 .setMessage("Code, env secrets, database and logs of this bot will be deleted from this phone.")
                 .setPositiveButton("Delete", (d, w) -> {
                     BotEngine.stop(this, b);
+                    ActivityLog.record(this, "bot_deleted", b.id, b.name);
                     BotStore.delete(b);
+                    BackupManager.scheduleAutoBackup(this);
                     detailBotId = null;
                     toast("Bot deleted");
                     showTab(TAB_BOTS);
@@ -627,6 +730,8 @@ public class MainActivity extends Activity {
             try {
                 BotStore.writeText(b.mainFile(), editor.getText().toString());
                 LogStore.add(b.id, "OK", b.mainFile().getName() + " saved");
+                ActivityLog.record(this, "file_saved", b.id, b.mainFile().getName());
+                BackupManager.scheduleAutoBackup(this);
                 toast("Code saved");
             } catch (Exception e) { toast("Save failed: " + e.getMessage()); }
         }), weightLp());
@@ -659,11 +764,332 @@ public class MainActivity extends Activity {
             try {
                 BotStore.writeText(new File(b.dir, "env.properties"), editor.getText().toString());
                 LogStore.add(b.id, "OK", "Environment saved (values hidden)");
+                ActivityLog.record(this, "env_saved", b.id, "values hidden");
                 toast("Env saved. Restart bot to apply.");
             } catch (Exception e) { toast("Save failed: " + e.getMessage()); }
         }), weightLp());
         col.addView(btns);
         return col;
+    }
+
+
+    private View pythonPackagesView(BotStore.Bot b) {
+        LinearLayout col = column();
+        TextView status = text("", 13, Ui.muted(this), false);
+        col.addView(pad(text("Install Python packages for this bot (pip). Bundled already: "
+                + "requests, httpx, aiohttp, python-telegram-bot, beautifulsoup4, "
+                + "python-dotenv, schedule. Runtime install supports pure-Python "
+                + "packages from PyPI with SHA-256 verification; native-only packages "
+                + "must be bundled into LeafHost at build time. discord.py installs "
+                + "without its voice helper; aiogram needs native pydantic-core, so "
+                + "it cannot run yet. Pyrogram/Telethon install pure-Python "
+                + "(crypto speedups unavailable, slower). Restart the bot after installing.",
+                13, Ui.muted(this), false), 0, 6, 0, 10));
+
+        col.addView(text("QUICK INSTALL", 12, Ui.accent(), true));
+        String[] quick = {"requests", "python-telegram-bot", "discord.py", "aiohttp",
+                "beautifulsoup4", "python-dotenv", "pyrogram", "telethon",
+                "schedule", "httpx", "aiogram"};
+        LinearLayout chipRow = null;
+        for (int i = 0; i < quick.length; i++) {
+            if (i % 3 == 0) {
+                chipRow = row();
+                chipRow.setPadding(0, dp(6), 0, 0);
+                col.addView(chipRow);
+            }
+            final String pkg = quick[i];
+            chipRow.addView(ghostBtn(pkg, v -> runPipInstall(b, pkg, status)), weightLp());
+            if (i % 3 < 2) chipRow.addView(spacer(6));
+        }
+
+        LinearLayout inputRow = row();
+        inputRow.setPadding(0, dp(14), 0, 0);
+        EditText input = editorBox();
+        input.setHint("package, name==1.2.3, name>=1.0");
+        input.setSingleLine(true);
+        inputRow.addView(input, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        inputRow.addView(spacer(8));
+        inputRow.addView(primaryBtn("Install", v -> {
+            String spec = input.getText().toString().trim();
+            if (spec.isEmpty()) { toast("Type a package name first"); return; }
+            runPipInstall(b, spec, status);
+        }));
+        col.addView(inputRow);
+
+        if (new File(b.dir, "requirements.txt").isFile()) {
+            LinearLayout reqRow = row();
+            reqRow.setPadding(0, dp(10), 0, 0);
+            reqRow.addView(primaryBtn("Install requirements.txt", v -> {
+                status.setText("Installing requirements.txt...");
+                new Thread(() -> {
+                    try {
+                        int n = PipInstaller.installRequirements(b.dir, pipProgress(b, status));
+                        ActivityLog.record(this, "package_installed", b.id, "pip requirements.txt");
+                        handler.post(() -> {
+                            status.setText("requirements.txt installed (" + n + " lines). Restart bot.");
+                            toast("Requirements installed");
+                            if (b.id.equals(detailBotId)) openDetail(b.id);
+                        });
+                    } catch (Exception e) {
+                        LogStore.add(b.id, "ERROR", "pip: " + e.getMessage());
+                        handler.post(() -> status.setText("Failed: " + e.getMessage()));
+                    }
+                }, "leafhost-pip").start();
+            }), weightLp());
+            col.addView(reqRow);
+        }
+
+        col.addView(pad(status, 0, 12, 0, 0));
+
+        LinearLayout installedCard = card();
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ilp.topMargin = dp(14);
+        installedCard.setLayoutParams(ilp);
+        installedCard.addView(text("INSTALLED FOR THIS BOT", 12, Ui.accent(), true));
+        java.util.Map<String, String> installed = PipInstaller.installed(b.dir);
+        if (installed.isEmpty()) {
+            installedCard.addView(pad(text("No runtime packages yet. Bundled packages above work without installing.",
+                    13, Ui.muted(this), false), 0, 8, 0, 0));
+        }
+        for (java.util.Map.Entry<String, String> e : installed.entrySet()) {
+            LinearLayout r = row();
+            r.setPadding(0, dp(8), 0, 0);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.addView(text(e.getKey() + " " + e.getValue(), 13, Ui.text(this), false),
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            final String pkgName = e.getKey();
+            r.addView(ghostBtn("Uninstall", v -> new AlertDialog.Builder(this)
+                    .setTitle("Uninstall " + pkgName + "?")
+                    .setMessage("Files for " + pkgName + " will be removed from this bot. Restart the bot after.")
+                    .setPositiveButton("Uninstall", (d, w) -> {
+                        try {
+                            PipInstaller.uninstall(b.dir, pkgName);
+                            LogStore.add(b.id, "OK", "pip: uninstalled " + pkgName);
+                            toast("Uninstalled " + pkgName);
+                            openDetail(b.id);
+                        } catch (Exception ex) { toast(ex.getMessage()); }
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show()));
+            installedCard.addView(r);
+        }
+        col.addView(installedCard);
+        return col;
+    }
+
+    private View packagesView(BotStore.Bot b) {
+        if ("python".equals(b.language)) return pythonPackagesView(b);
+        if ("node".equals(b.language) || "typescript".equals(b.language)) return npmPackagesView(b);
+        if ("java".equals(b.language)) return mavenPackagesView(b);
+        LinearLayout col = column();
+        col.addView(emptyCard(b.languageLabel() + " runtime module is coming. "
+                + ("php".equals(b.language)
+                    ? "Composer packages (vendor/) will install here when the PHP runtime lands."
+                    : "Go modules (go.mod) will install here when the Go runtime lands.")
+                + " Your code and manifest files are saved and backed up; nothing is faked."));
+        return col;
+    }
+
+    private NpmInstaller.Progress npmProgress(BotStore.Bot b, TextView status) {
+        return (level, message) -> {
+            LogStore.add(b.id, level, message);
+            handler.post(() -> status.setText(message));
+        };
+    }
+
+    private void runNpmInstall(BotStore.Bot b, String spec, TextView status) {
+        status.setText("Installing " + spec + "...");
+        new Thread(() -> {
+            try {
+                NpmInstaller.install(b.dir, spec, npmProgress(b, status));
+                ActivityLog.record(this, "package_installed", b.id, "npm " + spec);
+                BackupManager.scheduleAutoBackup(this);
+                handler.post(() -> {
+                    status.setText("Done: " + spec + ". Restart bot to use it.");
+                    toast("Installed " + spec);
+                    if (b.id.equals(detailBotId)) openDetail(b.id);
+                });
+            } catch (Exception e) {
+                LogStore.add(b.id, "ERROR", String.valueOf(e.getMessage()));
+                handler.post(() -> status.setText("Failed: " + e.getMessage()));
+            }
+        }, "leafhost-npm").start();
+    }
+
+    private View npmPackagesView(BotStore.Bot b) {
+        LinearLayout col = column();
+        TextView status = text("", 13, Ui.muted(this), false);
+        col.addView(pad(text("Install npm packages for this bot. Pure-JS packages from "
+                + "registry.npmjs.org with integrity verification, dependencies included, "
+                + "saved to node_modules and recorded in package.json. Native addon "
+                + "packages (.node) cannot build on this phone and will say so clearly. "
+                + "Restart the bot after installing.", 13, Ui.muted(this), false), 0, 6, 0, 10));
+        col.addView(text("QUICK INSTALL", 12, Ui.accent(), true));
+        LinearLayout chipRow = null;
+        for (int i = 0; i < NpmInstaller.QUICK.length; i++) {
+            if (i % 3 == 0) {
+                chipRow = row();
+                chipRow.setPadding(0, dp(6), 0, 0);
+                col.addView(chipRow);
+            }
+            final String pkg = NpmInstaller.QUICK[i];
+            chipRow.addView(ghostBtn(pkg, v -> runNpmInstall(b, pkg, status)), weightLp());
+            if (i % 3 < 2) chipRow.addView(spacer(6));
+        }
+        LinearLayout inputRow = row();
+        inputRow.setPadding(0, dp(14), 0, 0);
+        EditText input = editorBox();
+        input.setHint("package, name@1.2.3, name@^4.0.0");
+        input.setSingleLine(true);
+        inputRow.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        inputRow.addView(spacer(8));
+        inputRow.addView(primaryBtn("Install", v -> {
+            String spec = input.getText().toString().trim();
+            if (spec.isEmpty()) { toast("Type a package name first"); return; }
+            runNpmInstall(b, spec, status);
+        }));
+        col.addView(inputRow);
+        if (new File(b.dir, "package.json").isFile()) {
+            LinearLayout r = row();
+            r.setPadding(0, dp(10), 0, 0);
+            r.addView(primaryBtn("Install package.json dependencies", v -> {
+                status.setText("Installing package.json dependencies...");
+                new Thread(() -> {
+                    try {
+                        int n = NpmInstaller.installPackageJson(b.dir, npmProgress(b, status));
+                        ActivityLog.record(this, "package_installed", b.id, "npm package.json (" + n + ")");
+                        handler.post(() -> {
+                            status.setText("Dependencies installed (" + n + "). Restart bot.");
+                            if (b.id.equals(detailBotId)) openDetail(b.id);
+                        });
+                    } catch (Exception e) {
+                        handler.post(() -> status.setText("Failed: " + e.getMessage()));
+                    }
+                }, "leafhost-npm").start();
+            }), weightLp());
+            col.addView(r);
+        }
+        col.addView(pad(status, 0, 12, 0, 0));
+        col.addView(installedCard(b, NpmInstaller.installed(b.dir), name -> {
+            NpmInstaller.uninstall(b.dir, name);
+            ActivityLog.record(this, "package_uninstalled", b.id, "npm " + name);
+        }));
+        return col;
+    }
+
+    private interface Uninstaller { void run(String name) throws Exception; }
+
+    private View installedCard(BotStore.Bot b, java.util.Map<String, String> installed,
+                               Uninstaller uninstaller) {
+        LinearLayout card = card();
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(14);
+        card.setLayoutParams(lp);
+        card.addView(text("INSTALLED FOR THIS BOT", 12, Ui.accent(), true));
+        if (installed.isEmpty()) {
+            card.addView(pad(text("No packages installed yet.", 13, Ui.muted(this), false), 0, 8, 0, 0));
+        }
+        for (java.util.Map.Entry<String, String> e : installed.entrySet()) {
+            LinearLayout r = row();
+            r.setPadding(0, dp(8), 0, 0);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.addView(text(e.getKey() + " " + e.getValue(), 13, Ui.text(this), false),
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            final String pkgName = e.getKey();
+            r.addView(ghostBtn("Uninstall", v -> new AlertDialog.Builder(this)
+                    .setTitle("Uninstall " + pkgName + "?")
+                    .setPositiveButton("Uninstall", (d, w) -> {
+                        try {
+                            uninstaller.run(pkgName);
+                            toast("Uninstalled " + pkgName);
+                            openDetail(b.id);
+                        } catch (Exception ex) { toast(String.valueOf(ex.getMessage())); }
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show()));
+            card.addView(r);
+        }
+        return card;
+    }
+
+    private View mavenPackagesView(BotStore.Bot b) {
+        LinearLayout col = column();
+        TextView status = text("", 13, Ui.muted(this), false);
+        col.addView(pad(text("Install Java libraries from Maven Central into libs/ "
+                + "(group:artifact:version, SHA-1 verified). Jars with classes.dex join "
+                + "the bot classpath. Plain JVM jars need d8 dex conversion before "
+                + "Android can run them - LeafHost reports that honestly.", 13, Ui.muted(this), false), 0, 6, 0, 10));
+        col.addView(text("QUICK INSTALL", 12, Ui.accent(), true));
+        for (String coord : MavenInstaller.QUICK) {
+            LinearLayout r = row();
+            r.setPadding(0, dp(6), 0, 0);
+            r.addView(ghostBtn(coord, v -> runMavenInstall(b, coord, status)), weightLp());
+            col.addView(r);
+        }
+        LinearLayout inputRow = row();
+        inputRow.setPadding(0, dp(14), 0, 0);
+        EditText input = editorBox();
+        input.setHint("group:artifact:version");
+        input.setSingleLine(true);
+        inputRow.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        inputRow.addView(spacer(8));
+        inputRow.addView(primaryBtn("Install", v -> {
+            String spec = input.getText().toString().trim();
+            if (spec.isEmpty()) { toast("Type group:artifact:version first"); return; }
+            runMavenInstall(b, spec, status);
+        }));
+        col.addView(inputRow);
+        col.addView(pad(status, 0, 12, 0, 0));
+        col.addView(installedCard(b, MavenInstaller.installed(b.dir), name -> {
+            MavenInstaller.uninstall(b.dir, name);
+            ActivityLog.record(this, "package_uninstalled", b.id, "maven " + name);
+        }));
+        return col;
+    }
+
+    private void runMavenInstall(BotStore.Bot b, String coord, TextView status) {
+        status.setText("Installing " + coord + "...");
+        new Thread(() -> {
+            try {
+                MavenInstaller.install(b.dir, coord, (level, message) -> {
+                    LogStore.add(b.id, level, message);
+                    handler.post(() -> status.setText(message));
+                });
+                ActivityLog.record(this, "package_installed", b.id, "maven " + coord);
+                handler.post(() -> { if (b.id.equals(detailBotId)) openDetail(b.id); });
+            } catch (Exception e) {
+                handler.post(() -> status.setText("Failed: " + e.getMessage()));
+            }
+        }, "leafhost-maven").start();
+    }
+
+    private PipInstaller.Progress pipProgress(BotStore.Bot b, TextView status) {
+        return (level, message) -> {
+            LogStore.add(b.id, level, message);
+            handler.post(() -> status.setText(message));
+        };
+    }
+
+    private void runPipInstall(BotStore.Bot b, String spec, TextView status) {
+        status.setText("Installing " + spec + "...");
+        new Thread(() -> {
+            try {
+                PipInstaller.install(b.dir, spec, pipProgress(b, status));
+                ActivityLog.record(this, "package_installed", b.id, "pip " + spec);
+                BackupManager.scheduleAutoBackup(this);
+                handler.post(() -> {
+                    status.setText("Done: " + spec + ". Restart bot to use it.");
+                    toast("Installed " + spec);
+                    if (b.id.equals(detailBotId)) openDetail(b.id);
+                });
+            } catch (Exception e) {
+                LogStore.add(b.id, "ERROR", String.valueOf(e.getMessage()));
+                handler.post(() -> status.setText("Failed: " + e.getMessage()));
+            }
+        }, "leafhost-pip").start();
     }
 
     private View filesList(BotStore.Bot b) {
@@ -687,8 +1113,12 @@ public class MainActivity extends Activity {
         File[] kids = dir.listFiles();
         if (kids == null) return;
         for (File k : kids) {
-            if (k.isDirectory()) collectFiles(k, out);
-            else out.add(k);
+            if (k.isDirectory()) {
+                if (PipInstaller.PACKAGES_DIR.equals(k.getName())
+                        || "node_modules".equals(k.getName())
+                        || "libs".equals(k.getName())) continue;
+                collectFiles(k, out);
+            } else out.add(k);
         }
     }
 
@@ -1055,14 +1485,27 @@ public class MainActivity extends Activity {
         alp.topMargin = dp(16);
         about.setLayoutParams(alp);
         about.addView(text("ABOUT", 12, Ui.accent(), true));
-        about.addView(pad(text("LeafHost V0.2.0", 17, Ui.text(this), true), 0, 6, 0, 0));
+        about.addView(pad(text("LeafHost V0.3.1", 17, Ui.text(this), true), 0, 6, 0, 0));
         about.addView(text("Local bot hosting on your phone.\nPowered by J4K iTeach, Inc.",
                 13, Ui.muted(this), false));
-        about.addView(pad(text("Runtimes: Python 3.13, Node.js 18, TypeScript (Sucrase). "
-                + "Java dex jars run; PHP/Go runtime modules are coming. Local SQLite, live logs. "
-                + "No account, no telemetry: bots, code, secrets and databases stay on this phone.",
+        about.addView(pad(text("Runtimes: Python 3.13 with pip, Node.js 18 + TypeScript "
+                + "with npm, Java dex jars with Maven libs; PHP/Go runtime modules are "
+                + "coming. Local SQLite, live logs, no login - your LeafHost ID below is "
+                + "your identity. Activity metadata is logged on-device and, when the "
+                + "private relay is connected, reviewable by the Owner/Moderators "
+                + "in a separate private LeafHost Admin app (not part of this app) "
+                + "under the Privacy Policy you accepted. Env secrets are never uploaded.",
                 13, Ui.muted(this), false), 0, 8, 0, 0));
         col.addView(about);
+
+        col.addView(identityCard());
+        col.addView(backupCard());
+        LinearLayout extra = column();
+        extra.setPadding(0, dp(14), 0, 0);
+        extra.addView(ghostBtn("Permissions & Battery Setup", v -> showOverlay("permissions")));
+        extra.addView(spacerH(8));
+        extra.addView(ghostBtn("My Activity Log", v -> showOverlay("activity")));
+        col.addView(extra);
 
         LinearLayout legal = column();
         legal.setPadding(0, dp(14), 0, 0);
@@ -1094,6 +1537,277 @@ public class MainActivity extends Activity {
         return r;
     }
 
+    // ------------------------------------------------- identity / backup / panels
+
+    private LinearLayout sectionCard(String title) {
+        LinearLayout c = card();
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(16);
+        c.setLayoutParams(lp);
+        c.addView(text(title, 12, Ui.accent(), true));
+        return c;
+    }
+
+    private View identityCard() {
+        LinearLayout c = sectionCard("LEAFHOST ID (NO LOGIN)");
+        c.addView(pad(text(Identity.leafHostId(this), 14, Ui.text(this), true), 0, 6, 0, 0));
+        String statusReason = Identity.statusReason(this);
+        c.addView(text("Status: " + Identity.statusText(this)
+                + (statusReason.isEmpty() ? "" : " - " + statusReason)
+                + "\nThis ID is your identity. Lose the device or factory-reset "
+                + "without a backup and the identity is gone.", 13, Ui.muted(this), false));
+        LinearLayout r = row();
+        r.setPadding(0, dp(10), 0, 0);
+        r.addView(ghostBtn("Copy ID", v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("LeafHost ID", Identity.leafHostId(this)));
+            toast("LeafHost ID copied");
+        }), weightLp());
+        c.addView(r);
+        return c;
+    }
+
+    private View backupCard() {
+        LinearLayout c = sectionCard("BACKUP (SURVIVES UNINSTALL)");
+        Uri tree = BackupManager.treeUri(this);
+        long last = Ui.prefs(this).getLong("backup_last_at", 0);
+        c.addView(pad(text(tree == null
+                ? "No backup folder chosen. Pick e.g. Documents/LeafHost so bot code "
+                  + "survives uninstalling LeafHost. Factory reset still wipes it."
+                : "Folder set. " + (last > 0
+                    ? "Last backup: " + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",
+                        Locale.US).format(new java.util.Date(last))
+                    : "No backup written yet.")
+                  + "\nEnv secrets are excluded unless you turn that on below.",
+                13, Ui.muted(this), false), 0, 6, 0, 0));
+        c.addView(settingSwitch("Auto-backup on change", "Debounced, after edits/installs",
+                "backup_auto", true, null));
+        c.addView(settingSwitch("Include env secrets in backup",
+                "WARNING: backup file then contains bot tokens", "backup_include_env", false, null));
+        LinearLayout r = row();
+        r.setPadding(0, dp(8), 0, 0);
+        r.addView(ghostBtn(tree == null ? "Choose Backup Folder" : "Change Folder", v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(i, REQ_BACKUP_TREE);
+        }), weightLp());
+        r.addView(spacer(8));
+        r.addView(primaryBtn("Backup Now", v -> {
+            toast("Backing up...");
+            new Thread(() -> {
+                try {
+                    BackupManager.backupNow(this);
+                    ActivityLog.record(this, "backup_manual", "", BackupManager.BACKUP_NAME);
+                    runOnUiThread(() -> { toast("Backup saved"); showTab(TAB_SETTINGS, true); });
+                } catch (Exception e) {
+                    runOnUiThread(() -> toast("Backup failed: " + e.getMessage()));
+                }
+            }, "leafhost-backup").start();
+        }), weightLp());
+        c.addView(r);
+        LinearLayout r2 = row();
+        r2.setPadding(0, dp(8), 0, 0);
+        r2.addView(ghostBtn("Restore From Backup", v -> new AlertDialog.Builder(this)
+                .setTitle("Restore bots?")
+                .setMessage("Bots in the backup will be written to this phone, "
+                        + "overwriting bots with the same ID.")
+                .setPositiveButton("Restore", (d, w) -> new Thread(() -> {
+                    try {
+                        int n = BackupManager.restoreNow(this);
+                        runOnUiThread(() -> { toast("Restored " + n + " bots"); showTab(TAB_BOTS); });
+                    } catch (Exception e) {
+                        runOnUiThread(() -> toast("Restore failed: " + e.getMessage()));
+                    }
+                }, "leafhost-restore").start())
+                .setNegativeButton("Cancel", null)
+                .show()), weightLp());
+        c.addView(r2);
+        return c;
+    }
+
+    private void maybeOfferRestore() {
+        if (!BotStore.list(this).isEmpty()) return;
+        if (Ui.prefs(this).getBoolean("restore_offered", false)) return;
+        if (!BackupManager.backupExists(this)) return;
+        Ui.prefs(this).edit().putBoolean("restore_offered", true).apply();
+        new AlertDialog.Builder(this)
+                .setTitle("Backup found")
+                .setMessage("A LeafHost backup exists in your chosen folder. Restore your bots?")
+                .setPositiveButton("Restore", (d, w) -> new Thread(() -> {
+                    try {
+                        int n = BackupManager.restoreNow(this);
+                        runOnUiThread(() -> { toast("Restored " + n + " bots"); showTab(TAB_BOTS); });
+                    } catch (Exception e) {
+                        runOnUiThread(() -> toast("Restore failed: " + e.getMessage()));
+                    }
+                }, "leafhost-restore").start())
+                .setNegativeButton("Later", null)
+                .show();
+    }
+
+    private void showOverlay(String name) {
+        overlay = name;
+        detailBotId = null;
+        buildNav();
+        content.removeAllViews();
+        View screen;
+        switch (name) {
+            case "permissions": screen = permissionsScreen(); break;
+            case "activity": screen = activityScreen(); break;
+            default: screen = settingsScreen(); break;
+        }
+        content.addView(screen);
+    }
+
+    private LinearLayout overlayHead(String title) {
+        LinearLayout head = row();
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(ghostBtn("‹ Back", v -> { overlay = null; showTab(TAB_SETTINGS); }));
+        head.addView(spacer(10));
+        head.addView(text(title, 20, Ui.text(this), true));
+        return head;
+    }
+
+    private View bannedScreen() {
+        LinearLayout col = column();
+        col.addView(text(Identity.isPermanentBan(this) ? "Permanently Banned" : "Suspended",
+                24, 0xFFF87171, true));
+        String reason = Identity.banReason(this);
+        col.addView(pad(text("Your LeafHost ID " + Identity.leafHostId(this)
+                + " was " + (Identity.isPermanentBan(this)
+                    ? "permanently banned from the LeafHost platform for breaking the rules."
+                    : Identity.banUntil(this) > 0
+                        ? "suspended until " + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",
+                            Locale.US).format(new java.util.Date(Identity.banUntil(this))) + "."
+                        : "suspended until the Owner/Moderators lift the suspension.")
+                + (reason.isEmpty() ? "" : "\n\nReason: " + reason)
+                + "\n\nBots are stopped and cannot start or be created. "
+                + "Appeal: contact J4K iTeach support with your LeafHost ID and explain. "
+                + "Creating a new identity to evade a ban is also a violation.",
+                14, Ui.text(this), false), 0, 12, 0, 0));
+        LinearLayout r = row();
+        r.setPadding(0, dp(16), 0, 0);
+        r.addView(primaryBtn("Copy LeafHost ID for Appeal", v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("LeafHost ID", Identity.leafHostId(this)));
+            toast("Copied");
+        }), weightLp());
+        col.addView(r);
+        return scrollOf(col);
+    }
+
+    private View permissionsScreen() {
+        LinearLayout col = column();
+        col.addView(overlayHead("Permissions"));
+        col.addView(pad(text("LeafHost needs these so bots keep running on your phone. "
+                + "Status rechecks when you return to the app.", 13, Ui.muted(this), false), 0, 8, 0, 4));
+        boolean notif = Build.VERSION.SDK_INT < 33
+                || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        == PackageManager.PERMISSION_GRANTED;
+        col.addView(permRow("Notifications", "Running-bot notification + alerts", notif, v -> {
+            if (Build.VERSION.SDK_INT >= 33) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+            }
+        }));
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        boolean battery = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+        col.addView(permRow("Battery unrestricted", "Allow LeafHost to run in background "
+                + "(ignore battery optimizations)", battery, v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (Exception e) {
+                try { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
+                catch (Exception ignored) { toast("Open Settings > Battery manually"); }
+            }
+            ActivityLog.record(this, "permission_battery_requested", "", "");
+        }));
+        col.addView(permRow("Foreground service", "Declared special-use service keeps "
+                + "user-started bots alive; no toggle needed", true, null));
+        boolean folder = BackupManager.treeUri(this) != null;
+        col.addView(permRow("Backup folder access", "Chosen folder survives uninstall",
+                folder, v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(i, REQ_BACKUP_TREE);
+        }));
+        boolean boot = Ui.prefs(this).getBoolean("auto_start_boot", false);
+        col.addView(permRow("Auto-start after reboot", boot ? "On" : "Off (Settings toggle)",
+                boot, v -> {
+            Ui.prefs(this).edit().putBoolean("auto_start_boot", !boot).apply();
+            ActivityLog.record(this, "permission_boot_changed", "", String.valueOf(!boot));
+            showOverlay("permissions");
+        }));
+        LinearLayout r = row();
+        r.setPadding(0, dp(16), 0, 0);
+        r.addView(primaryBtn("Done", v -> {
+            Ui.prefs(this).edit().putBoolean("permissions_onboarded", true).apply();
+            overlay = null;
+            showTab(TAB_HOME);
+            maybeOfferRestore();
+        }), weightLp());
+        col.addView(r);
+        return scrollOf(col);
+    }
+
+    private View permRow(String title, String sub, boolean ok, View.OnClickListener action) {
+        LinearLayout c = card();
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        c.setLayoutParams(lp);
+        LinearLayout r = row();
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout mid = column();
+        mid.addView(text(title, 15, Ui.text(this), true));
+        mid.addView(text(sub, 12, Ui.muted(this), false));
+        r.addView(mid, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        r.addView(text(ok ? "ALLOWED" : "NEEDED", 12, ok ? Ui.accent() : 0xFFFBBF24, true));
+        c.addView(r);
+        if (action != null) {
+            LinearLayout br = row();
+            br.setPadding(0, dp(10), 0, 0);
+            br.addView(ghostBtn(ok ? "Open Settings" : "Allow", action), weightLp());
+            c.addView(br);
+        }
+        return c;
+    }
+
+    private View activityScreen() {
+        LinearLayout col = column();
+        col.addView(overlayHead("My Activity"));
+        col.addView(pad(text("Metadata only: bot created/started/stopped/crashed, packages "
+                + "installed, files imported/exported, permission changes. Never tokens, "
+                + "secrets, private chats or code. When the relay is connected, the "
+                + "Owner/Moderators can review this same metadata in a separate "
+                + "private LeafHost Admin app; bot files only on report/violation, "
+                + "env secrets never.", 13, Ui.muted(this), false), 0, 8, 0, 4));
+        LinearLayout actions = row();
+        actions.addView(ghostBtn("Export Activity", v ->
+                shareText("LeafHost activity", ActivityLog.exportText(this))), weightLp());
+        actions.addView(spacer(8));
+        actions.addView(ghostBtn("Clear Local Copy", v -> new AlertDialog.Builder(this)
+                .setTitle("Clear local activity?")
+                .setMessage("Clears the on-device copy only.")
+                .setPositiveButton("Clear", (d, w) -> { ActivityLog.clear(this); showOverlay("activity"); })
+                .setNegativeButton("Cancel", null)
+                .show()), weightLp());
+        col.addView(actions);
+        LinearLayout c = sectionCard("RECENT ACTIVITY");
+        List<ActivityLog.Event> events = ActivityLog.list(this, 200);
+        if (events.isEmpty()) c.addView(pad(text("No activity yet.", 13, Ui.muted(this), false), 0, 8, 0, 0));
+        for (ActivityLog.Event e : events) {
+            c.addView(pad(text(e.line(), 12, Ui.text(this), false), 0, 6, 0, 0));
+        }
+        col.addView(c);
+        return scrollOf(col);
+    }
+
     private void checkUpdates() {
         toast("Checking for updates…");
         new Thread(() -> {
@@ -1103,10 +1817,10 @@ public class MainActivity extends Activity {
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(10000);
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
-                conn.setRequestProperty("User-Agent", "LeafHost/0.2.0");
+                conn.setRequestProperty("User-Agent", "LeafHost/0.3.1");
                 int code = conn.getResponseCode();
                 if (code == 404) {
-                    runOnUiThread(() -> toast("No public release yet. You are on V0.2.0."));
+                    runOnUiThread(() -> toast("No public release yet. You are on V0.3.1."));
                     return;
                 }
                 BufferedReader br = new BufferedReader(
@@ -1121,7 +1835,7 @@ public class MainActivity extends Activity {
                         "https://github.com/J4K-iTeach/LeafHost/releases");
                 runOnUiThread(() -> new AlertDialog.Builder(this)
                         .setTitle("LeafHost Update")
-                        .setMessage("Latest release: " + tag + "\nInstalled: V0.2.0")
+                        .setMessage("Latest release: " + tag + "\nInstalled: V0.3.1")
                         .setPositiveButton("Open release", (d, w) ->
                                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(html))))
                         .setNegativeButton("Later", null)
@@ -1159,43 +1873,73 @@ public class MainActivity extends Activity {
     }
 
     private static final String ACCEPTABLE_TEXT =
-            "LeafHost runs your bots locally on your phone. You are responsible for your bots.\n\n"
-            + "Not allowed on LeafHost:\n"
-            + "• Illegal services or content\n"
-            + "• Scams, phishing, or stolen accounts/tokens\n"
-            + "• Spam, mass unsolicited messages, or platform abuse\n"
-            + "• Malware or code that harms other people or devices\n"
-            + "• Copyright abuse\n\n"
-            + "Keep your bot tokens secret. Never share them in code, logs, or screenshots.\n\n"
-            + "Moderation note: LeafHost has no account and sends no telemetry. "
-            + "If a future version adds optional accounts or safety review, exactly what "
-            + "metadata is shared will be disclosed in the Privacy Policy first, and bot "
-            + "tokens, private chats, and secret code will never be collected silently.";
+            "LeafHost runs your bots locally on your phone. You are responsible for your bots. By accepting you agree to the Terms of Use and Privacy Policy.
+
+"
+            + "Not allowed: illegal services or content; scams, phishing, stolen accounts or tokens; spam or mass unsolicited messages; malware or code that harms people or devices; copyright abuse; evading a ban with a new identity.
+
+"
+            + "Moderation disclosure: LeafHost has no login; your LeafHost ID is your identity. Activity metadata (bot created/started/stopped/crashed, packages installed, files imported/exported, permission changes) is logged and, when the private relay is connected, can be reviewed by the Owner and Moderators using a separate private LeafHost Admin app (not part of this app). On a report or rule violation, bot files (code, manifests, logs) can be uploaded for review, excluding env/secrets, installed packages and databases, with size caps. Env secrets and bot tokens are never uploaded.
+
+"
+            + "Breaking the rules can mean a warning, temporary suspension, or a permanent ban from the LeafHost platform, with an appeal route in Settings. Moderators can warn and temporarily suspend; only the Owner can permanently ban or manage Moderators.
+
+"
+            + "Keep bot tokens secret. Never share them in code, logs, or screenshots.
+
+";
 
     private static final String PRIVACY_TEXT =
-            "LeafHost Privacy Policy\n\n"
-            + "LeafHost runs bots locally on your phone. There is no LeafHost account, "
-            + "no cloud hosting, and no telemetry: your bot code, environment secrets, local "
-            + "databases, and logs stay in app-private storage on your device.\n\n"
-            + "Network traffic goes only where your bots send it (for example Telegram or "
-            + "Discord APIs you configure) plus the optional update check to GitHub when you "
-            + "tap Check for Updates.\n\n"
-            + "Tokens are masked in logs. Exporting a bot .zip includes its env file, so only "
-            + "share exports with people you trust.\n\n"
-            + "If a future version adds optional accounts or safety-review metadata, this "
-            + "policy will be updated and disclosed before any data is shared. Bot tokens, "
-            + "passwords, private chats, contacts, and location will never be collected silently.\n\n"
-            + "Powered by J4K iTeach, Inc.";
+            "LeafHost Privacy Policy (V0.3.1)
+
+"
+            + "No login. Your identity is a random LeafHost ID generated on this device. Losing the device, clearing app data, or factory reset loses the identity unless you restore a backup containing it.
+
+"
+            + "What stays on your phone: bot code, env secrets/tokens, local databases, logs, installed packages. Env secrets are never uploaded, never shown to the Owner/Moderators, and are excluded from backups unless you explicitly enable that toggle.
+
+"
+            + "Activity metadata: LeafHost logs metadata events on-device (bot created/started/stopped/crashed, package installed, file imported/exported, permission/backup/ban changes, timestamps, LeafHost ID, bot name/language/running state). When the private relay is connected, this metadata and your bot list (name, language, running state) are sent to the relay so the Owner and Moderators, using a separate private LeafHost Admin app, can review platform activity and enforce the rules. You can view and export your activity log in Settings.
+
+"
+            + "Bot file review: only on a user report or suspected rule violation, bot files (code, package manifests, logs) may be uploaded to the relay and reviewed by the Owner/Moderators in the separate private LeafHost Admin app. Uploads always exclude env/secrets, installed packages (.leafhost-packages, node_modules), databases and binaries, and are size-capped. This is disclosed moderation, so LeafHost is NOT end-to-end private from platform moderation: relay traffic is encrypted in transit (TLS) and at rest on the relay, but the authorized Owner/Moderators can review the metadata and reported files above. We do not claim otherwise.
+
+"
+            + "Never collected: bot tokens, passwords, private chats, contacts, location, or secret code silently. Network traffic goes where your bots send it (Telegram/Discord APIs you configure), package registries when you install packages (PyPI, npm, Maven Central), and the optional GitHub update check.
+
+"
+            + "Backup: if you choose a backup folder, leafhost-backup.zip is written there and survives uninstall. Factory reset or deleting that folder destroys it. Retention: on-device activity is capped and clearable; relay metadata is kept while needed for safety/audit, then deleted. Children: LeafHost is not for children under 13 (or your local minimum age).
+
+"
+            + "Powered by J4K iTeach, Inc.
+
+";
 
     private static final String TERMS_TEXT =
-            "LeafHost Terms of Use\n\n"
-            + "LeafHost is local hosting software: bots run on your phone using your CPU, RAM, "
-            + "storage, battery, and internet. Bots stop when the phone is off, out of battery, "
-            + "offline, or when Android stops the app. LeafHost does not guarantee 24/7 uptime.\n\n"
-            + "You are responsible for your bots and for following the Acceptable Use rules and "
-            + "the terms of Telegram, Discord, and any other platform your bots use.\n\n"
-            + "LeafHost is provided as-is, without warranty. Back up your bots with Export .zip.\n\n"
-            + "Powered by J4K iTeach, Inc.";
+            "LeafHost Terms of Use (V0.3.1)
+
+"
+            + "LeafHost is local hosting software: bots run on your phone using your CPU, RAM, storage, battery and internet. Bots stop when the phone is off, out of battery, offline, or Android stops the app. No 24/7 uptime is guaranteed.
+
+"
+            + "No login: your LeafHost ID is your identity. You are responsible for keeping your device, backup folder and bot tokens safe. A lost identity cannot be recovered by us without your backup.
+
+"
+            + "Acceptable use: no illegal services/content, scams, phishing, stolen tokens/accounts, spam, malware, copyright abuse, or ban evasion. Follow the terms of Telegram, Discord and every platform your bots use. You are responsible for your bots and code; only run code you trust, as bot code is not sandboxed beyond Android app-private storage.
+
+"
+            + "Enforcement: warnings, temporary suspension (Moderator or Owner), and permanent platform ban (Owner only), with appeal via J4K iTeach support using your LeafHost ID. Moderators cannot permanently ban or manage Moderators. Owner/Moderator actions, taken in a separate private LeafHost Admin app that is not part of this app, are audit-logged.
+
+"
+            + "Moderation and encryption: as disclosed in the Privacy Policy, activity metadata and reported bot files can be reviewed by the Owner/Moderators; env secrets never leave your phone. Relay data is encrypted in transit and at rest, but LeafHost is not end-to-end private from platform moderation.
+
+"
+            + "Backups survive uninstall only in your chosen folder; factory reset wipes them. LeafHost is provided as-is without warranty; liability is limited to the maximum extent allowed by law. Updates may change features and these terms; material changes will be disclosed in-app.
+
+"
+            + "Powered by J4K iTeach, Inc.
+
+";
 
     // ------------------------------------------------------------------ results
 
@@ -1203,6 +1947,21 @@ public class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
+        if (requestCode == REQ_BACKUP_TREE) {
+            try {
+                int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                getContentResolver().takePersistableUriPermission(uri, flags);
+            } catch (Exception ignored) {}
+            Ui.prefs(this).edit().putString("backup_tree_uri", uri.toString())
+                    .remove("restore_offered").apply();
+            ActivityLog.record(this, "backup_folder_chosen", "", "");
+            toast("Backup folder saved");
+            if ("permissions".equals(overlay)) showOverlay("permissions");
+            else showTab(TAB_SETTINGS, true);
+            maybeOfferRestore();
+            return;
+        }
         try {
             if (requestCode == REQ_IMPORT) {
                 String name = queryDisplayName(uri);
@@ -1211,6 +1970,8 @@ public class MainActivity extends Activity {
                 BotStore.Bot bot = BotStore.importBot(this, name, in);
                 in.close();
                 LogStore.add(bot.id, "OK", "Bot imported: " + bot.name);
+                ActivityLog.record(this, "bot_imported", bot.id, bot.name + " (" + bot.languageLabel() + ")");
+                BackupManager.scheduleAutoBackup(this);
                 toast("Imported " + bot.name);
                 openDetail(bot.id);
             } else if (requestCode == REQ_EXPORT_ZIP && pendingExportBot != null) {
@@ -1218,6 +1979,7 @@ public class MainActivity extends Activity {
                 if (out == null) throw new Exception("Could not open destination");
                 BotStore.exportZip(pendingExportBot, out);
                 out.close();
+                ActivityLog.record(this, "bot_exported", pendingExportBot.id, pendingExportBot.name);
                 toast("Bot exported. Warning: zip includes env secrets.");
             } else if (requestCode == REQ_EXPORT_DB && pendingExportDbBot != null) {
                 OutputStream out = getContentResolver().openOutputStream(uri);
@@ -1228,6 +1990,7 @@ public class MainActivity extends Activity {
                 while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
                 in.close();
                 out.close();
+                ActivityLog.record(this, "database_exported", pendingExportDbBot.id, pendingExportDbBot.name);
                 toast("Database exported");
             }
         } catch (Exception e) {

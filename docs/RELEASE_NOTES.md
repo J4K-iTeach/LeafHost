@@ -1,16 +1,35 @@
-# LeafHost V0.2.0 (BETA)
+# LeafHost V0.3.1 (BETA)
 
 Local bot hosting on your phone. Powered by J4K iTeach, Inc.
 
-- Python 3.13, Node.js 18 JavaScript and TypeScript bots run locally
-- Telegram + Discord templates in Python and Node.js, Telegram TypeScript
-- Java dex jars run; PHP/Go import with runtime-module-coming state
-- Import .py/.js/.ts/.php/.go/.jar/.zip, code editor, env secrets (masked)
-- Live logs with levels, search, pause, auto-scroll, copy/share
-- Per-bot local SQLite database with table browser and read-only SELECT console
-- Foreground runtimes, crash capture, auto-restart with backoff
-- arm64-v8a, Android 8+ (APK is larger now: libnode adds about 62 MB)
+- Package installers for every running language, unified Pkgs tab:
+  Python pip (bundled + PyPI installer), Node/TypeScript npm (telegraf,
+  discord.js, axios, ws, dotenv, node-telegram-bot-api quick chips,
+  semver + recursive deps + integrity check + package.json install),
+  Java Maven Central jars into libs/ (SHA-1 verified, dex classpath).
+  PHP Composer / Go modules show runtime-module state (not faked)
+- No login: LeafHost ID device identity in Settings
+- Two-APK architecture: this public user APK has no Owner/Moderator panel,
+  no role unlock and no moderation credential. Moderation lives in a
+  separate private LeafHost Admin app (Owner/Moderators) + private relay,
+  never public. User-side relay sync is implemented for real (HTTPS,
+  background, best-effort): register LeafHost ID, upload unsynced activity
+  metadata (marked synced), upload bot list (name/language/running), fetch
+  own active/warned/suspended/banned status and enforce it, and upload
+  flagged bot files for review excluding env/secrets and installed
+  packages with size caps. Sync runs on app start and debounced after
+  activity events; while `Identity.RELAY_URL` is empty it is an offline
+  no-op (docs/RELAY_API.md)
+- Disclosed activity metadata log (view/export in Settings); ban and
+  suspension enforcement with appeal screen; env secrets never uploaded
+- Backup to a chosen folder survives uninstall (auto + manual, restore on
+  reinstall; env excluded by default; factory reset wipes it)
+- Permissions onboarding: notifications, battery unrestricted, foreground
+  service, backup folder, boot auto-start
+- Bot search/sort, per-bot storage, scheduled restart, log-flood guard
+- Complete Privacy / Terms / Security / Acceptable Use, first-run consent
+- Python 3.13, Node.js 18, TypeScript, Java dex jars run locally;
+  arm64-v8a, Android 8+
 
-Later phases: Discord gateway package installer, PHP/Go runtime modules,
-optional account/relay + private admin. Bots stop if the phone is off, out
-of battery, offline, or Android stops the app.
+Later phases: private relay + LeafHost Admin app deployment, PHP/Go runtimes. Bots stop if the
+phone is off, out of battery, offline, or Android stops the app.

@@ -1,4 +1,4 @@
-"""LeafHost V0.1 Python bot runner (Chaquopy, stdlib only).
+"""LeafHost Python bot runner (Chaquopy, bundled + pip-installed packages).
 
 Each bot runs in its own thread inside the single embedded CPython
 interpreter. Stop is cooperative: templates check LEAFHOST_STOP, and
@@ -133,8 +133,18 @@ def _run(bot_id, folder, env_json, callback, stop_event):
         for key, value in env.items():
             os.environ[str(key)] = str(value)
         os.environ["LEAFHOST_BOT_DIR"] = folder
+        # pip-installed packages for this bot (Packages tab), then the
+        # bot folder itself first so local modules win.
+        packages_dir = os.path.join(folder, ".leafhost-packages")
+        if os.path.isdir(packages_dir) and packages_dir not in sys.path:
+            sys.path.insert(0, packages_dir)
         if folder not in sys.path:
             sys.path.insert(0, folder)
+        try:
+            import importlib
+            importlib.invalidate_caches()
+        except Exception:
+            pass
         main_py = os.path.join(folder, "main.py")
         if not os.path.isfile(main_py):
             raise FileNotFoundError("main.py not found in bot folder")

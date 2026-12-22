@@ -1,19 +1,73 @@
-# LeafHost Privacy Policy (V0.2)
-
-LeafHost runs bots locally on your phone. In V0.2 there is no LeafHost
-account, no cloud hosting, and no telemetry: bot code, environment secrets,
-local databases, and logs stay in app-private storage on your device.
-
-Network traffic goes only where your bots send it (for example Telegram or
-Discord APIs you configure), plus the optional update check to GitHub when
-you tap Check for Updates.
-
-Tokens are masked in logs. Exporting a bot .zip includes its env file, so
-only share exports with people you trust.
-
-If a future version adds optional accounts or safety-review metadata, this
-policy will be updated and disclosed before any data is shared. Bot tokens,
-passwords, private chats, contacts, and location will never be collected
-silently.
+# LeafHost Privacy Policy (V0.3.1)
 
 Powered by J4K iTeach, Inc.
+
+## No login, device identity
+
+LeafHost has no account or login. Your identity is a random **LeafHost ID**
+generated on your device (a hashed Android ID is kept only as a fallback
+hint, never shown raw). Losing the device, clearing app data, or a factory
+reset loses the identity unless you restore a backup containing it.
+
+## What stays on your phone
+
+Bot code, env secrets/tokens, local databases, logs and installed packages
+stay in app-private storage. **Env secrets are never uploaded and never
+shown to the Owner or Moderators.** They are excluded from backups unless
+you explicitly enable "Include env secrets in backup" (with a warning).
+
+## Activity metadata (disclosed moderation)
+
+LeafHost logs activity **metadata** on-device: bot created / started /
+stopped / crashed, package installed/uninstalled, file imported/exported,
+permission, backup and ban changes, with timestamps, your LeafHost ID,
+and bot name/language/running state. You can view and export this log in
+Settings > My Activity Log and clear the local copy.
+
+When the private LeafHost relay is connected, this app registers your
+LeafHost ID with the relay and sends this same metadata plus your bot list
+(name, language, running state) to the relay (TLS in transit, encrypted at
+rest) so the **Owner and Moderators can review platform activity** and
+enforce the rules. They do this in a **separate private LeafHost Admin
+app**; this public user app contains no moderation panel. Sync runs on app
+start and after activity events. While no relay is configured, nothing is
+sent and the app runs fully local.
+
+## Bot file review
+
+Only on a user report or suspected rule violation may the relay flag a bot
+for review; the app then uploads that bot's files (code, package manifests
+such as `requirements.txt`/`package.json`, and logs) for the
+Owner/Moderators to review in the separate private LeafHost Admin app.
+Uploads always exclude env/secrets (`env.properties`, `.env*`, secret /
+credential / key files), installed packages (`.leafhost-packages/`,
+`node_modules/`), databases and binaries, and are capped (max 100 files,
+256 KB per file, 2 MB total). Env secrets/tokens are excluded always.
+
+## Encryption honesty
+
+Relay traffic uses TLS and relay storage is encrypted at rest. LeafHost is
+**not end-to-end private from platform moderation**: authorized
+the Owner/Moderators can review the metadata and reported files described
+above. True E2E secrecy and moderation review conflict; we disclose moderation
+instead of claiming both.
+
+## Never collected
+
+Bot tokens, passwords, private chats, contacts, location, or secret code
+silently. Network traffic goes where your bots send it (Telegram/Discord
+APIs you configure), to package registries when you install packages
+(PyPI, npm, Maven Central), and to GitHub for the optional update check.
+
+## Backup
+
+If you choose a backup folder, `leafhost-backup.zip` is written there via
+the system folder picker and survives uninstalling LeafHost. A factory
+reset or deleting that folder destroys it.
+
+## Retention, children, changes
+
+On-device activity is capped (rotated) and clearable. Relay metadata is
+kept while needed for safety, bans and audit, then deleted. LeafHost is
+not for children under 13 or your local minimum age. Material changes to
+this policy will be disclosed in-app before they apply.

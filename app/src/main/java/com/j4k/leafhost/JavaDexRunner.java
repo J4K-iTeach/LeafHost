@@ -49,8 +49,12 @@ public final class JavaDexRunner {
             try {
                 File opt = new File(bot.dir, ".dex-opt");
                 opt.mkdirs();
+                StringBuilder cp = new StringBuilder(jar.getAbsolutePath());
+                for (File lib : MavenInstaller.dexJars(bot.dir)) {
+                    cp.append(File.pathSeparator).append(lib.getAbsolutePath());
+                }
                 DexClassLoader loader = new DexClassLoader(
-                        jar.getAbsolutePath(), opt.getAbsolutePath(), null,
+                        cp.toString(), opt.getAbsolutePath(), null,
                         JavaDexRunner.class.getClassLoader());
                 String[] candidates = {"Main", "com.example.Main", "bot.Main"};
                 Class<?> cls = null;

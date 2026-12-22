@@ -11,8 +11,8 @@ android {
         applicationId = "com.j4k.leafhost"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 5
+        versionName = "0.3.1"
 
         // LeafHost targets current 64-bit phones (Samsung A05 class).
         // Python 3.13 and libnode are 64-bit only here.
@@ -66,7 +66,23 @@ chaquopy {
         // CI must provide Python 3.13 on PATH (setup-python in workflow),
         // matching this version exactly (major.minor).
         version = "3.13"
-        // No pip requirements: standard library only, so the first
-        // build cannot fail on native wheel availability.
+        // Bundled bot packages (build-time pip). Pure-Python packages come
+        // from PyPI; aiohttp's native deps (multidict/yarl/frozenlist) come
+        // from Chaquopy's Android wheel index, so aiohttp is pinned to the
+        // version with a cp313 arm64 wheel there (3.10.10).
+        // NOT bundled: aiogram (pydantic-core native, no Chaquopy wheel)
+        // and discord.py (audioop-lts native, no Chaquopy wheel). The
+        // in-app pip installer can still install discord.py (voice helper
+        // skipped) and other pure-Python packages at runtime.
+        // Estimated APK growth: about +5-8 MB.
+        pip {
+            install("requests")
+            install("httpx>=0.27,<0.29")
+            install("aiohttp==3.10.10")
+            install("python-telegram-bot")
+            install("beautifulsoup4")
+            install("python-dotenv")
+            install("schedule")
+        }
     }
 }
