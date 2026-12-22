@@ -104,4 +104,95 @@ public final class Ui {
             p.setStyle(Paint.Style.FILL);
         }
     }
+
+    /** Clean uniform line icon for bottom navigation (same stroke/style). */
+    public static class NavIconView extends View {
+        public static final int HOME = 0, BOTS = 1, LOGS = 2, DATABASE = 3, SETTINGS = 4;
+        private final int type;
+        private final int color;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        public NavIconView(Context c, int type, int color) {
+            super(c);
+            this.type = type;
+            this.color = color;
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth(), h = getHeight();
+            float s = Math.min(w, h);
+            float cx = w / 2f, cy = h / 2f;
+            p.setColor(color);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(Math.max(2f, s * 0.085f));
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND);
+            switch (type) {
+                case HOME: {
+                    android.graphics.Path path = new android.graphics.Path();
+                    path.moveTo(cx - s * 0.36f, cy + s * 0.02f);
+                    path.lineTo(cx, cy - s * 0.34f);
+                    path.lineTo(cx + s * 0.36f, cy + s * 0.02f);
+                    path.moveTo(cx - s * 0.26f, cy - s * 0.08f);
+                    path.lineTo(cx - s * 0.26f, cy + s * 0.34f);
+                    path.lineTo(cx + s * 0.26f, cy + s * 0.34f);
+                    path.lineTo(cx + s * 0.26f, cy - s * 0.08f);
+                    canvas.drawPath(path, p);
+                    canvas.drawLine(cx, cy + s * 0.34f, cx, cy + s * 0.10f, p);
+                    break;
+                }
+                case BOTS: {
+                    canvas.drawLine(cx, cy - s * 0.24f, cx, cy - s * 0.38f, p);
+                    p.setStyle(Paint.Style.FILL);
+                    canvas.drawCircle(cx, cy - s * 0.43f, s * 0.055f, p);
+                    p.setStyle(Paint.Style.STROKE);
+                    canvas.drawRoundRect(new RectF(cx - s * 0.34f, cy - s * 0.24f,
+                            cx + s * 0.34f, cy + s * 0.34f), s * 0.14f, s * 0.14f, p);
+                    canvas.drawLine(cx - s * 0.42f, cy - s * 0.02f, cx - s * 0.42f, cy + s * 0.16f, p);
+                    canvas.drawLine(cx + s * 0.42f, cy - s * 0.02f, cx + s * 0.42f, cy + s * 0.16f, p);
+                    p.setStyle(Paint.Style.FILL);
+                    canvas.drawCircle(cx - s * 0.15f, cy + s * 0.02f, s * 0.055f, p);
+                    canvas.drawCircle(cx + s * 0.15f, cy + s * 0.02f, s * 0.055f, p);
+                    p.setStyle(Paint.Style.STROKE);
+                    canvas.drawLine(cx - s * 0.12f, cy + s * 0.20f, cx + s * 0.12f, cy + s * 0.20f, p);
+                    break;
+                }
+                case LOGS: {
+                    float[] ys = {-0.24f, 0f, 0.24f};
+                    for (float dy : ys) {
+                        p.setStyle(Paint.Style.FILL);
+                        canvas.drawCircle(cx - s * 0.32f, cy + s * dy, s * 0.05f, p);
+                        p.setStyle(Paint.Style.STROKE);
+                        canvas.drawLine(cx - s * 0.16f, cy + s * dy, cx + s * 0.34f, cy + s * dy, p);
+                    }
+                    break;
+                }
+                case DATABASE: {
+                    RectF top = new RectF(cx - s * 0.32f, cy - s * 0.38f, cx + s * 0.32f, cy - s * 0.10f);
+                    RectF mid = new RectF(cx - s * 0.32f, cy - s * 0.14f, cx + s * 0.32f, cy + s * 0.14f);
+                    RectF bot = new RectF(cx - s * 0.32f, cy + s * 0.10f, cx + s * 0.32f, cy + s * 0.38f);
+                    canvas.drawOval(top, p);
+                    canvas.drawArc(mid, 0, 180, false, p);
+                    canvas.drawArc(bot, 0, 180, false, p);
+                    canvas.drawLine(cx - s * 0.32f, cy - s * 0.24f, cx - s * 0.32f, cy + s * 0.24f, p);
+                    canvas.drawLine(cx + s * 0.32f, cy - s * 0.24f, cx + s * 0.32f, cy + s * 0.24f, p);
+                    break;
+                }
+                default: { // SETTINGS gear
+                    canvas.drawCircle(cx, cy, s * 0.17f, p);
+                    for (int i = 0; i < 8; i++) {
+                        double a = Math.PI * i / 4.0;
+                        float x1 = cx + (float) Math.cos(a) * s * 0.27f;
+                        float y1 = cy + (float) Math.sin(a) * s * 0.27f;
+                        float x2 = cx + (float) Math.cos(a) * s * 0.40f;
+                        float y2 = cy + (float) Math.sin(a) * s * 0.40f;
+                        canvas.drawLine(x1, y1, x2, y2, p);
+                    }
+                    break;
+                }
+            }
+            p.setStyle(Paint.Style.FILL);
+        }
+    }
 }

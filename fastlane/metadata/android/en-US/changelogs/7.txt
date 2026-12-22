@@ -1,0 +1,5 @@
+V0.3.3 BETA
+- Fixed-size buttons on every screen: primary 48dp, chips 40dp, single line
+- Compact All Bots selector and equal Live Logs chips
+- Clean bottom navigation: no selected pill, uniform larger line icons
+- Formal welcome dialog on first open with Terms and Privacy links

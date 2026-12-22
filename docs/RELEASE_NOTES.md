@@ -1,4 +1,4 @@
-# LeafHost V0.3.2 (BETA)
+# LeafHost V0.3.3 (BETA)
 
 Local bot hosting on your phone. Powered by J4K iTeach, Inc.
 
@@ -36,3 +36,5 @@ phone is off, out of battery, offline, or Android stops the app.
 
 
 V0.3.2: permanent signing (updates install over; uninstall old debug-signed LeafHost once before first install) and smaller launcher icon.
+
+V0.3.3: fixed-size buttons everywhere (primary 48dp, chips 40dp, single line), compact All Bots selector, equal Live Logs chips, clean bottom navigation with no selected pill and uniform larger line icons, and a formal welcome dialog on first open.

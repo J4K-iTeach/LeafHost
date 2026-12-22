@@ -26,6 +26,7 @@ import android.text.Editable;
 import android.text.InputType;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
@@ -34,6 +35,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -56,7 +58,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * LeafHost V0.3.1 - local bot hosting on this phone (public user app;
+ * LeafHost V0.3.3 - local bot hosting on this phone (public user app;
  * Owner/Moderator moderation lives in a separate private LeafHost Admin app).
  * Programmatic native Views, compact dark-emerald UI matching the preview:
  * Home / Bots / Logs / Database / Settings, real bot avatars, live logs.
@@ -198,10 +200,14 @@ public class MainActivity extends Activity {
         root.addView(content, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
+        View navDivider = new View(this);
+        navDivider.setBackgroundColor(Ui.border(this));
+        root.addView(navDivider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
         navBar = new LinearLayout(this);
         navBar.setOrientation(LinearLayout.HORIZONTAL);
         navBar.setBackgroundColor(Ui.navBg(this));
-        navBar.setPadding(dp(6), dp(6), dp(6), dp(8));
+        navBar.setPadding(dp(4), dp(4), dp(4), dp(6));
         root.addView(navBar);
         buildNav();
         setContentView(root);
@@ -210,33 +216,26 @@ public class MainActivity extends Activity {
     private void buildNav() {
         navBar.removeAllViews();
         String[] labels = {"Home", "Bots", "Logs", "Database", "Settings"};
-        String[] glyphs = {"⌂", "", "≡", "⛁", "⚙"};
         for (int i = 0; i < labels.length; i++) {
             final int t = i;
+            boolean selected = tab == t && detailBotId == null;
+            int color = selected ? Ui.accent() : Ui.muted(this);
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
             item.setGravity(Gravity.CENTER);
-            item.setPadding(0, dp(4), 0, dp(2));
-            if (tab == t && detailBotId == null) {
-                item.setBackground(Ui.round(this, Ui.accentSoft(this), 16));
-            }
-            int color = (tab == t && detailBotId == null) ? Ui.accent() : Ui.muted(this);
-            if (t == TAB_BOTS) {
-                Ui.BotAvatarView avatar = new Ui.BotAvatarView(this, "Python", tab == t);
-                item.addView(avatar, new LinearLayout.LayoutParams(dp(26), dp(26)));
-            } else {
-                TextView g = text(glyphs[t], 19, color, true);
-                g.setGravity(Gravity.CENTER);
-                item.addView(g);
-            }
-            TextView label = text(labels[t], 11, color, tab == t);
+            item.setPadding(0, dp(2), 0, dp(2));
+            // No colored pill/background: selected is green icon + label only.
+            item.addView(new Ui.NavIconView(this, t, color),
+                    new LinearLayout.LayoutParams(dp(27), dp(27)));
+            TextView label = text(labels[t], 11, color, selected);
             label.setGravity(Gravity.CENTER);
+            label.setSingleLine(true);
             item.addView(label);
             item.setOnClickListener(v -> {
                 detailBotId = null;
                 showTab(t);
             });
-            navBar.addView(item, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            navBar.addView(item, new LinearLayout.LayoutParams(0, dp(56), 1));
         }
     }
 
@@ -406,13 +405,13 @@ public class MainActivity extends Activity {
                 }
             }
         });
-        searchRow.addView(search, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        searchRow.addView(search, new LinearLayout.LayoutParams(0, dp(48), 1));
         searchRow.addView(spacer(8));
         String[] sortNames = {"Sort: Created", "Sort: Name", "Sort: Running", "Sort: Size"};
-        searchRow.addView(ghostBtn(sortNames[botSort], v -> {
+        searchRow.addView(chipBtn(sortNames[botSort], false, v -> {
             botSort = (botSort + 1) % sortNames.length;
             showTab(TAB_BOTS, true);
-        }));
+        }), new LinearLayout.LayoutParams(dp(132), dp(48)));
         col.addView(searchRow);
 
         List<BotStore.Bot> bots = BotStore.list(this);
@@ -603,10 +602,9 @@ public class MainActivity extends Activity {
         tabRow.setPadding(0, dp(14), 0, dp(4));
         for (int i = 0; i < tabs.length; i++) {
             final int t = i;
-            Button btn = detailTab == t
-                    ? primaryBtn(tabs[t], v -> { detailTab = t; openDetail(b.id); })
-                    : ghostBtn(tabs[t], v -> { detailTab = t; openDetail(b.id); });
-            tabRow.addView(btn, weightLp());
+            Button btn = chipBtn(tabs[t], detailTab == t,
+                    v -> { detailTab = t; openDetail(b.id); });
+            tabRow.addView(btn, weightLp(40));
             if (i < tabs.length - 1) tabRow.addView(spacer(6));
         }
         col.addView(tabRow);
@@ -698,7 +696,7 @@ public class MainActivity extends Activity {
         delete.setTextColor(0xFFF87171);
         LinearLayout delWrap = column();
         delWrap.setPadding(0, dp(10), 0, 0);
-        delWrap.addView(delete);
+        delWrap.addView(delete, fullLp());
         col.addView(delWrap);
         return col;
     }
@@ -798,17 +796,17 @@ public class MainActivity extends Activity {
                 col.addView(chipRow);
             }
             final String pkg = quick[i];
-            chipRow.addView(ghostBtn(pkg, v -> runPipInstall(b, pkg, status)), weightLp());
+            chipRow.addView(chipBtn(pkg, false, v -> runPipInstall(b, pkg, status)), weightLp(40));
             if (i % 3 < 2) chipRow.addView(spacer(6));
         }
 
+        fillChipRow(chipRow, quick.length);
         LinearLayout inputRow = row();
         inputRow.setPadding(0, dp(14), 0, 0);
         EditText input = editorBox();
         input.setHint("package, name==1.2.3, name>=1.0");
         input.setSingleLine(true);
-        inputRow.addView(input, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        inputRow.addView(input, new LinearLayout.LayoutParams(0, dp(48), 1));
         inputRow.addView(spacer(8));
         inputRow.addView(primaryBtn("Install", v -> {
             String spec = input.getText().toString().trim();
@@ -860,7 +858,7 @@ public class MainActivity extends Activity {
             r.addView(text(e.getKey() + " " + e.getValue(), 13, Ui.text(this), false),
                     new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             final String pkgName = e.getKey();
-            r.addView(ghostBtn("Uninstall", v -> new AlertDialog.Builder(this)
+            r.addView(chipBtn("Uninstall", false, v -> new AlertDialog.Builder(this)
                     .setTitle("Uninstall " + pkgName + "?")
                     .setMessage("Files for " + pkgName + " will be removed from this bot. Restart the bot after.")
                     .setPositiveButton("Uninstall", (d, w) -> {
@@ -935,15 +933,16 @@ public class MainActivity extends Activity {
                 col.addView(chipRow);
             }
             final String pkg = NpmInstaller.QUICK[i];
-            chipRow.addView(ghostBtn(pkg, v -> runNpmInstall(b, pkg, status)), weightLp());
+            chipRow.addView(chipBtn(pkg, false, v -> runNpmInstall(b, pkg, status)), weightLp(40));
             if (i % 3 < 2) chipRow.addView(spacer(6));
         }
+        fillChipRow(chipRow, NpmInstaller.QUICK.length);
         LinearLayout inputRow = row();
         inputRow.setPadding(0, dp(14), 0, 0);
         EditText input = editorBox();
         input.setHint("package, name@1.2.3, name@^4.0.0");
         input.setSingleLine(true);
-        inputRow.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        inputRow.addView(input, new LinearLayout.LayoutParams(0, dp(48), 1));
         inputRow.addView(spacer(8));
         inputRow.addView(primaryBtn("Install", v -> {
             String spec = input.getText().toString().trim();
@@ -999,7 +998,7 @@ public class MainActivity extends Activity {
             r.addView(text(e.getKey() + " " + e.getValue(), 13, Ui.text(this), false),
                     new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             final String pkgName = e.getKey();
-            r.addView(ghostBtn("Uninstall", v -> new AlertDialog.Builder(this)
+            r.addView(chipBtn("Uninstall", false, v -> new AlertDialog.Builder(this)
                     .setTitle("Uninstall " + pkgName + "?")
                     .setPositiveButton("Uninstall", (d, w) -> {
                         try {
@@ -1034,7 +1033,7 @@ public class MainActivity extends Activity {
         EditText input = editorBox();
         input.setHint("group:artifact:version");
         input.setSingleLine(true);
-        inputRow.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        inputRow.addView(input, new LinearLayout.LayoutParams(0, dp(48), 1));
         inputRow.addView(spacer(8));
         inputRow.addView(primaryBtn("Install", v -> {
             String spec = input.getText().toString().trim();
@@ -1147,28 +1146,33 @@ public class MainActivity extends Activity {
         col.addView(text("Live Logs", 22, Ui.text(this), true));
 
         LinearLayout filters = row();
-        filters.setPadding(0, dp(10), 0, 0);
-        filters.addView(logsBotFilter == null
-                ? primaryBtn("All Bots", v -> { logsBotFilter = null; showTab(TAB_LOGS); })
-                : ghostBtn("All Bots", v -> { logsBotFilter = null; showTab(TAB_LOGS); }), weightLp());
+        filters.addView(chipBtn("All Bots", logsBotFilter == null,
+                v -> { logsBotFilter = null; showTab(TAB_LOGS); }),
+                new LinearLayout.LayoutParams(dp(104), dp(44)));
         for (BotStore.Bot b : BotStore.list(this)) {
             filters.addView(spacer(6));
-            boolean sel = b.id.equals(logsBotFilter);
-            Button btn = sel
-                    ? primaryBtn(shortName(b.name), v -> { logsBotFilter = b.id; showTab(TAB_LOGS); })
-                    : ghostBtn(shortName(b.name), v -> { logsBotFilter = b.id; showTab(TAB_LOGS); });
-            filters.addView(btn, weightLp());
+            final String botId = b.id;
+            filters.addView(chipBtn(shortName(b.name), botId.equals(logsBotFilter),
+                    v -> { logsBotFilter = botId; showTab(TAB_LOGS); }),
+                    new LinearLayout.LayoutParams(dp(104), dp(44)));
         }
-        col.addView(filters);
+        HorizontalScrollView filterScroll = new HorizontalScrollView(this);
+        filterScroll.setHorizontalScrollBarEnabled(false);
+        filterScroll.addView(filters);
+        LinearLayout.LayoutParams fslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        fslp.topMargin = dp(10);
+        col.addView(filterScroll, fslp);
 
         EditText search = new EditText(this);
-        search.setHint("Search logs…");
+        search.setHint("Search logs\u2026");
         search.setText(logsSearch);
         search.setTextColor(Ui.text(this));
         search.setHintTextColor(Ui.muted(this));
         search.setBackground(Ui.cardBg(this));
-        search.setPadding(dp(14), dp(10), dp(14), dp(10));
+        search.setPadding(dp(14), 0, dp(14), 0);
         search.setSingleLine(true);
+        search.setTextSize(14);
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
@@ -1178,30 +1182,31 @@ public class MainActivity extends Activity {
             @Override public void afterTextChanged(Editable s) {}
         });
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
         slp.topMargin = dp(10);
         col.addView(search, slp);
 
         LinearLayout toggles = row();
         toggles.setPadding(0, dp(10), 0, 0);
-        toggles.addView(ghostBtn(logsAutoScroll ? "● Auto-scroll" : "○ Auto-scroll", v -> {
+        toggles.addView(chipBtn(logsAutoScroll ? "\u25cf Auto" : "\u25cb Auto", logsAutoScroll, v -> {
             logsAutoScroll = !logsAutoScroll;
             showTab(TAB_LOGS);
-        }), weightLp());
+        }), weightLp(40));
         toggles.addView(spacer(6));
-        toggles.addView(ghostBtn(logsPaused ? "Resume" : "Pause", v -> {
+        toggles.addView(chipBtn(logsPaused ? "Resume" : "Pause", false, v -> {
             logsPaused = !logsPaused;
             showTab(TAB_LOGS);
-        }), weightLp());
+        }), weightLp(40));
         toggles.addView(spacer(6));
-        toggles.addView(ghostBtn("Copy", v -> copyText(logsPlainText())), weightLp());
+        toggles.addView(chipBtn("Copy", false, v -> copyText(logsPlainText())), weightLp(40));
         toggles.addView(spacer(6));
-        toggles.addView(ghostBtn("Share", v -> shareText("LeafHost logs", logsPlainText())), weightLp());
+        toggles.addView(chipBtn("Share", false,
+                v -> shareText("LeafHost logs", logsPlainText())), weightLp(40));
         toggles.addView(spacer(6));
-        toggles.addView(ghostBtn("Clear", v -> {
+        toggles.addView(chipBtn("Clear", false, v -> {
             LogStore.clear(logsBotFilter);
             renderLogs(true);
-        }), weightLp());
+        }), weightLp(40));
         col.addView(toggles);
 
         logsScroll = new ScrollView(this);
@@ -1301,15 +1306,20 @@ public class MainActivity extends Activity {
         if (dbBotId == null || BotStore.get(this, dbBotId) == null) dbBotId = bots.get(0).id;
 
         LinearLayout pick = row();
-        for (BotStore.Bot b : bots) {
-            boolean sel = b.id.equals(dbBotId);
-            Button btn = sel
-                    ? primaryBtn(shortName(b.name), v -> { dbBotId = b.id; showTab(TAB_DB); })
-                    : ghostBtn(shortName(b.name), v -> { dbBotId = b.id; showTab(TAB_DB); });
-            pick.addView(btn, weightLp());
-            pick.addView(spacer(6));
+        List<BotStore.Bot> pickBots = bots;
+        for (int i = 0; i < pickBots.size(); i++) {
+            BotStore.Bot b = pickBots.get(i);
+            final String botId = b.id;
+            if (i > 0) pick.addView(spacer(6));
+            pick.addView(chipBtn(shortName(b.name), botId.equals(dbBotId),
+                    v -> { dbBotId = botId; showTab(TAB_DB); }),
+                    new LinearLayout.LayoutParams(dp(104), dp(44)));
         }
-        col.addView(pick);
+        HorizontalScrollView pickScroll = new HorizontalScrollView(this);
+        pickScroll.setHorizontalScrollBarEnabled(false);
+        pickScroll.addView(pick);
+        col.addView(pickScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
 
         BotStore.Bot bot = BotStore.get(this, dbBotId);
         BotStore.ensureDb(bot.dir);
@@ -1477,6 +1487,7 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Cancel", null)
                 .show()));
+        fullWidthButtons(actions);
         col.addView(actions);
 
         LinearLayout about = card();
@@ -1485,7 +1496,7 @@ public class MainActivity extends Activity {
         alp.topMargin = dp(16);
         about.setLayoutParams(alp);
         about.addView(text("ABOUT", 12, Ui.accent(), true));
-        about.addView(pad(text("LeafHost V0.3.1", 17, Ui.text(this), true), 0, 6, 0, 0));
+        about.addView(pad(text("LeafHost V0.3.3", 17, Ui.text(this), true), 0, 6, 0, 0));
         about.addView(text("Local bot hosting on your phone.\nPowered by J4K iTeach, Inc.",
                 13, Ui.muted(this), false));
         about.addView(pad(text("Runtimes: Python 3.13 with pip, Node.js 18 + TypeScript "
@@ -1505,6 +1516,7 @@ public class MainActivity extends Activity {
         extra.addView(ghostBtn("Permissions & Battery Setup", v -> showOverlay("permissions")));
         extra.addView(spacerH(8));
         extra.addView(ghostBtn("My Activity Log", v -> showOverlay("activity")));
+        fullWidthButtons(extra);
         col.addView(extra);
 
         LinearLayout legal = column();
@@ -1514,6 +1526,7 @@ public class MainActivity extends Activity {
         legal.addView(ghostBtn("Terms of Use", v -> showTextDialog("Terms of Use", TERMS_TEXT)));
         legal.addView(spacerH(8));
         legal.addView(ghostBtn("Acceptable Use", v -> showAcceptableUse(false)));
+        fullWidthButtons(legal);
         col.addView(legal);
         return scrollOf(col);
     }
@@ -1847,19 +1860,49 @@ public class MainActivity extends Activity {
     }
 
     private void showAcceptableUse(boolean firstRun) {
-        AlertDialog.Builder b = new AlertDialog.Builder(this)
-                .setTitle("Acceptable Use")
-                .setMessage(ACCEPTABLE_TEXT)
-                .setCancelable(!firstRun);
-        if (firstRun) {
-            b.setPositiveButton("I Accept", (d, w) ->
-                    Ui.prefs(this).edit().putBoolean("acceptable_use_accepted", true).apply());
-            b.setNegativeButton("Decline", (d, w) -> finish());
-        } else {
-            b.setPositiveButton("Close", null);
+        if (!firstRun) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Acceptable Use")
+                    .setMessage(ACCEPTABLE_TEXT)
+                    .setPositiveButton("Close", null)
+                    .show();
+            return;
         }
-        b.show();
+        LinearLayout view = column();
+        view.setPadding(dp(20), dp(8), dp(20), 0);
+        view.addView(text(WELCOME_TEXT, 14, Ui.text(this), false));
+        LinearLayout links = row();
+        links.setPadding(0, dp(14), 0, 0);
+        links.addView(chipBtn("View Terms", false,
+                v -> showTextDialog("Terms of Use", TERMS_TEXT)), weightLp(40));
+        links.addView(spacer(8));
+        links.addView(chipBtn("View Privacy", false,
+                v -> showTextDialog("Privacy Policy", PRIVACY_TEXT)), weightLp(40));
+        view.addView(links);
+        new AlertDialog.Builder(this)
+                .setTitle("Welcome to LeafHost")
+                .setView(view)
+                .setCancelable(false)
+                .setPositiveButton("Accept", (d, w) -> {
+                    Ui.prefs(this).edit()
+                            .putBoolean("acceptable_use_accepted", true).apply();
+                    if (!Ui.prefs(this).getBoolean("permissions_onboarded", false)) {
+                        showOverlay("permissions");
+                    } else {
+                        maybeOfferRestore();
+                    }
+                })
+                .setNegativeButton("Decline", (d, w) -> finish())
+                .show();
     }
+
+    private static final String WELCOME_TEXT =
+            "Welcome to LeafHost. Your bots run locally on this phone, "
+            + "using your device and internet connection.\n\n"
+            + "You are responsible for the bots you create and run. "
+            + "By continuing, you agree to our Terms of Use and Privacy Policy.\n\n"
+            + "For your security, please keep your bot tokens private and "
+            + "never share them in code, logs, or screenshots.";
 
     private void showTextDialog(String title, String body) {
         TextView tv = new TextView(this);
@@ -1875,12 +1918,12 @@ public class MainActivity extends Activity {
     private static final String ACCEPTABLE_TEXT =
             "LeafHost runs your bots locally on your phone. You are responsible for your bots. By accepting you agree to the Terms of Use and Privacy Policy.\n\n"
             + "Not allowed: illegal services or content; scams, phishing, stolen accounts or tokens; spam or mass unsolicited messages; malware or code that harms people or devices; copyright abuse; evading a ban with a new identity.\n\n"
-            + "Moderation disclosure: LeafHost has no login; your LeafHost ID is your identity. Activity metadata (bot created/started/stopped/crashed, packages installed, files imported/exported, permission changes) is logged and, when the private relay is connected, can be reviewed by the Owner and Moderators using a separate private LeafHost Admin app (not part of this app). On a report or rule violation, bot files (code, manifests, logs) can be uploaded for review, excluding env/secrets, installed packages and databases, with size caps. Env secrets and bot tokens are never uploaded.\n\n"
-            + "Breaking the rules can mean a warning, temporary suspension, or a permanent ban from the LeafHost platform, with an appeal route in Settings. Moderators can warn and temporarily suspend; only the Owner can permanently ban or manage Moderators.\n\n"
+            + "Platform safety: LeafHost uses a LeafHost ID instead of a login. To keep the platform safe and fair for everyone, basic activity information is recorded as described in the Privacy Policy, and reported content may be reviewed by our support team. Your bot tokens and private secrets always stay on your phone and are never uploaded.\n\n"
+            + "Accounts that break these rules may receive a warning, a temporary suspension, or permanent removal from the platform. If you believe a decision was made in error, you may contact support to appeal.\n\n"
             + "Keep bot tokens secret. Never share them in code, logs, or screenshots.\n\n";
 
     private static final String PRIVACY_TEXT =
-            "LeafHost Privacy Policy (V0.3.1)\n\n"
+            "LeafHost Privacy Policy (V0.3.3)\n\n"
             + "No login. Your identity is a random LeafHost ID generated on this device. Losing the device, clearing app data, or factory reset loses the identity unless you restore a backup containing it.\n\n"
             + "What stays on your phone: bot code, env secrets/tokens, local databases, logs, installed packages. Env secrets are never uploaded, never shown to the Owner/Moderators, and are excluded from backups unless you explicitly enable that toggle.\n\n"
             + "Activity metadata: LeafHost logs metadata events on-device (bot created/started/stopped/crashed, package installed, file imported/exported, permission/backup/ban changes, timestamps, LeafHost ID, bot name/language/running state). When the private relay is connected, this metadata and your bot list (name, language, running state) are sent to the relay so the Owner and Moderators, using a separate private LeafHost Admin app, can review platform activity and enforce the rules. You can view and export your activity log in Settings.\n\n"
@@ -1890,7 +1933,7 @@ public class MainActivity extends Activity {
             + "Powered by J4K iTeach, Inc.\n\n";
 
     private static final String TERMS_TEXT =
-            "LeafHost Terms of Use (V0.3.1)\n\n"
+            "LeafHost Terms of Use (V0.3.3)\n\n"
             + "LeafHost is local hosting software: bots run on your phone using your CPU, RAM, storage, battery and internet. Bots stop when the phone is off, out of battery, offline, or Android stops the app. No 24/7 uptime is guaranteed.\n\n"
             + "No login: your LeafHost ID is your identity. You are responsible for keeping your device, backup folder and bot tokens safe. A lost identity cannot be recovered by us without your backup.\n\n"
             + "Acceptable use: no illegal services/content, scams, phishing, stolen tokens/accounts, spam, malware, copyright abuse, or ban evasion. Follow the terms of Telegram, Discord and every platform your bots use. You are responsible for your bots and code; only run code you trust, as bot code is not sandboxed beyond Android app-private storage.\n\n"
@@ -2009,35 +2052,86 @@ public class MainActivity extends Activity {
         return c;
     }
 
-    private Button primaryBtn(String label, View.OnClickListener click) {
+    /** Standard buttons: primary 48dp, ghost 48dp, chip 40dp, single line. */
+    private Button baseBtn(String label, View.OnClickListener click, int heightDp, int textSp) {
         Button b = new Button(this);
         b.setText(label);
-        b.setTextSize(13);
+        b.setTextSize(textSp);
+        b.setAllCaps(false);
+        b.setSingleLine(true);
+        b.setMaxLines(1);
+        b.setEllipsize(TextUtils.TruncateAt.END);
+        b.setGravity(Gravity.CENTER);
+        b.setIncludeFontPadding(false);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(dp(heightDp));
+        b.setMinimumHeight(dp(heightDp));
+        b.setPadding(dp(12), 0, dp(12), 0);
+        b.setStateListAnimator(null);
+        b.setOnClickListener(click);
+        return b;
+    }
+
+    private Button primaryBtn(String label, View.OnClickListener click) {
+        Button b = baseBtn(label, click, 48, 13);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setTextColor(Ui.onAccent());
-        b.setBackground(Ui.round(this, Ui.accent(), 20));
-        b.setPadding(dp(14), dp(8), dp(14), dp(8));
-        b.setAllCaps(false);
-        b.setOnClickListener(click);
+        b.setBackground(Ui.round(this, Ui.accent(), 14));
         return b;
     }
 
     private Button ghostBtn(String label, View.OnClickListener click) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setTextSize(13);
+        Button b = baseBtn(label, click, 48, 13);
         b.setTextColor(Ui.text(this));
-        android.graphics.drawable.GradientDrawable g = Ui.round(this, Ui.card(this), 20);
+        android.graphics.drawable.GradientDrawable g = Ui.round(this, Ui.card(this), 14);
         g.setStroke(Math.max(1, dp(1)), Ui.border(this));
         b.setBackground(g);
-        b.setPadding(dp(14), dp(8), dp(14), dp(8));
-        b.setAllCaps(false);
-        b.setOnClickListener(click);
         return b;
     }
 
-    private LinearLayout.LayoutParams weightLp() {
-        return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+    private Button chipBtn(String label, boolean selected, View.OnClickListener click) {
+        Button b = baseBtn(label, click, 40, 12);
+        if (selected) {
+            b.setTypeface(Typeface.DEFAULT_BOLD);
+            b.setTextColor(Ui.onAccent());
+            b.setBackground(Ui.round(this, Ui.accent(), 12));
+        } else {
+            b.setTextColor(Ui.text(this));
+            android.graphics.drawable.GradientDrawable g = Ui.round(this, Ui.card(this), 12);
+            g.setStroke(Math.max(1, dp(1)), Ui.border(this));
+            b.setBackground(g);
+        }
+        return b;
+    }
+
+    private LinearLayout.LayoutParams weightLp() { return weightLp(48); }
+
+    private LinearLayout.LayoutParams weightLp(int heightDp) {
+        return new LinearLayout.LayoutParams(0, dp(heightDp), 1);
+    }
+
+    private LinearLayout.LayoutParams fullLp() {
+        return new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+    }
+
+    private void fullWidthButtons(LinearLayout col) {
+        for (int i = 0; i < col.getChildCount(); i++) {
+            View v = col.getChildAt(i);
+            if (v instanceof Button) v.setLayoutParams(fullLp());
+        }
+    }
+
+    private void fillChipRow(LinearLayout chipRow, int total) {
+        if (chipRow == null) return;
+        int rem = total % 3;
+        if (rem == 0) return;
+        for (int i = rem; i < 3; i++) {
+            chipRow.addView(spacer(6));
+            View empty = new View(this);
+            chipRow.addView(empty, weightLp(40));
+        }
     }
 
     private View spacer(int widthDp) {
