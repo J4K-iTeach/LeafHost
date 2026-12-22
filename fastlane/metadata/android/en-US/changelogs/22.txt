@@ -1,0 +1,1 @@
+LeafHost V0.4.8: Removed the top header bar (icon, title and LIVE pill) from all screens. Each screen now starts directly with its page title, with more room for bots, logs, database and settings. Bottom navigation is unchanged.

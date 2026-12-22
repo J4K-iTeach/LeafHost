@@ -11,8 +11,8 @@ android {
         applicationId = "com.j4k.leafhost"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "0.4.7"
+        versionCode = 22
+        versionName = "0.4.8"
 
         // LeafHost targets current 64-bit phones (Samsung A05 class).
         // Python 3.13 and libnode are 64-bit only here.

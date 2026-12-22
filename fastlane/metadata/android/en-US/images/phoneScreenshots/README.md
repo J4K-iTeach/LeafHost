@@ -1,21 +1,14 @@
-# Phone screenshots — TODO (real device only)
+# Phone screenshots — real device captures
 
-This folder is intentionally empty of screenshots.
+Real, unedited screenshots from the maintainer's Samsung A05
+(720×1600, dark theme), captured 2026-12-22. The status bar shows
+2% battery — kept honest rather than mocked up.
 
-Store listings (F-Droid, IzzyOnDroid, Google Play) need **real screenshots
-taken on a real device** — for LeafHost, the maintainer's Samsung A05 running
-the actual V0.3.2 build. Do **not** fake, mock up, render or AI-generate
-screenshots: store reviewers compare them against the real app, and fake
-screenshots mislead users about a beta product.
+1. `1.png` — Home dashboard (RAM/storage/battery, My Bots, Live Logs)
+2. `2.png` — My Bots list with bot avatar and status
+3. `3.png` — Live Logs
+4. `4.png` — Database tab (tables, query console, import/export)
+5. `5.png` — Settings (theme, performance, 24/7 running)
 
-When the A05 phone test is done, capture and add here (PNG or JPG, in order):
-
-1. `1.png` — Home dashboard (RAM/storage/battery, running bots)
-2. `2.png` — My Bots list with real bot avatars and status
-3. `3.png` — A running bot with live logs
-4. `4.png` — Pkgs tab (pip/npm installer)
-5. `5.png` — Code editor or Env tab (token masked — never screenshot a real token)
-6. `6.png` — Settings (LeafHost ID, theme, backup)
-
-Check every screenshot before committing: no real bot tokens, no personal
-chat content, no notifications with private text.
+Optional later: Pkgs tab and code-editor shots; retake at higher
+battery for polish. Never screenshot a real bot token.

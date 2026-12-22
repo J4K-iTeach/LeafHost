@@ -124,11 +124,13 @@ submission.
 
 ### 7. Real-device screenshots
 
-Fastlane metadata (title, short/full description, changelog, icon) is now
-in `fastlane/metadata/android/en-US/`, but `images/phoneScreenshots/` is
-deliberately empty: screenshots must be **real captures from the Samsung
-A05** running the actual build, never mocked up. Blocked on the pending
-A05 phone test.
+**Done (2026-12-22):** five real screenshots from the maintainer's
+Samsung A05 (720×1600) are in
+`fastlane/metadata/android/en-US/images/phoneScreenshots/` as `1.png`–`5.png`
+(Home, My Bots, Live Logs, Database, Settings), mirrored in
+`docs/assets/screenshots/` for the README. They are unedited captures —
+the status bar shows 2% battery. Optional later: add Pkgs-tab and
+code-editor shots, and retake at higher battery for polish.
 
 ### 8. Maturity and maintenance
 
@@ -154,8 +156,8 @@ LeafHost simply ships one ABI.
 - [ ] Tag releases properly: `v0.3.2` tag + matching GitHub release,
       keep `leafhost-latest` as the rolling alias.
 - [ ] Commit the Gradle wrapper (`gradlew`, Gradle 9.3.1).
-- [ ] Finish the Samsung A05 phone test; capture real screenshots into
-      `fastlane/metadata/android/en-US/images/phoneScreenshots/`.
+- [x] Real Samsung A05 screenshots captured into
+      `fastlane/metadata/android/en-US/images/phoneScreenshots/` (1.png–5.png).
 - [ ] Keep fastlane metadata updated per release (changelog per
       versionCode).
 - [ ] Audit NOTICE.md licenses against exact shipped versions, including
@@ -202,9 +204,8 @@ LeafHost simply ships one ABI.
    screenshots and every store route depend on this.
 2. Say go on **Phase 0**: Muse tags `v0.3.2`, adds the Gradle wrapper,
    and prepares the tagged release (your one approval tap for the upload).
-3. After the phone test, take the **6 real screenshots** listed in
-   `fastlane/metadata/android/en-US/images/phoneScreenshots/README.md`
-   (no real tokens visible) and send them to Muse to commit.
+3. ~~Take real screenshots~~ Done 2026-12-22: 5 A05 screenshots committed
+   locally (Home/Bots/Logs/Database/Settings); upload pending approval.
 4. Pick the Phase 1 route: **own F-Droid repo** (Muse sets up
    fdroidserver + GitHub Pages), **IzzyOnDroid application**, or both.
 5. Only then decide whether main F-Droid (Phase 2) is worth the

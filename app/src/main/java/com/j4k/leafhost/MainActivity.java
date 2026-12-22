@@ -36,7 +36,6 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -62,7 +61,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * LeafHost V0.4.7 - local bot hosting on this phone. Platform safety
+ * LeafHost V0.4.8 - local bot hosting on this phone. Platform safety
  * review is handled by LeafHost moderators, as disclosed in the Privacy Policy.
  * Programmatic native Views, compact dark-emerald UI matching the preview:
  * Home / Bots / Logs / Database / Settings, real bot avatars, live logs.
@@ -86,7 +85,6 @@ public class MainActivity extends Activity {
 
     private FrameLayout content;
     private LinearLayout navBar;
-    private TextView livePill;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private Runnable ticker;
     private int lastRunningCount = -1;
@@ -162,8 +160,7 @@ public class MainActivity extends Activity {
                 }
                 if (now - lastSlowTick >= 2000) {
                     lastSlowTick = now;
-                    refreshLivePill();
-                    int running = BotEngine.runningCount();
+                            int running = BotEngine.runningCount();
                     if (detailBotId == null
                             && (tab == TAB_HOME || tab == TAB_BOTS)
                             && running != lastRunningCount) {
@@ -266,27 +263,10 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Ui.bg(this));
 
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(14), dp(10), dp(14), dp(6));
-
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(R.mipmap.ic_launcher);
-        header.addView(icon, new LinearLayout.LayoutParams(dp(38), dp(38)));
-
-        LinearLayout titles = new LinearLayout(this);
-        titles.setOrientation(LinearLayout.VERTICAL);
-        titles.setPadding(dp(10), 0, 0, 0);
-        titles.addView(text("LeafHost", 18, Ui.text(this), true));
-        titles.addView(text("Local bot hosting", 12, Ui.muted(this), false));
-        header.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-
-        livePill = text("● LIVE", 11, Ui.onAccent(), true);
-        livePill.setPadding(dp(10), dp(5), dp(10), dp(5));
-        livePill.setBackground(Ui.round(this, Ui.accent(), 16));
-        header.addView(livePill);
-        root.addView(header);
+        // No top header bar: each screen starts directly with its own
+        // page title. Small top inset keeps content clear of the
+        // status bar; bottom navigation is unchanged.
+        root.setPadding(0, dp(8), 0, 0);
 
         content = new FrameLayout(this);
         root.addView(content, new LinearLayout.LayoutParams(
@@ -331,12 +311,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void refreshLivePill() {
-        if (livePill == null) return;
-        int n = BotEngine.runningCount();
-        livePill.setText(n > 0 ? "● LIVE " + n : "● LIVE");
-    }
-
     private void showTab(int t) { showTab(t, false); }
 
     private void showTab(int t, boolean keepScroll) {
@@ -344,13 +318,11 @@ public class MainActivity extends Activity {
         overlay = null;
         if (Identity.isBanned(this) && t != TAB_SETTINGS) {
             buildNav();
-            refreshLivePill();
             content.removeAllViews();
             content.addView(bannedScreen());
             return;
         }
         buildNav();
-        refreshLivePill();
         content.removeAllViews();
         View screen;
         switch (t) {
@@ -366,7 +338,7 @@ public class MainActivity extends Activity {
     private ScrollView scrollOf(LinearLayout inner) {
         ScrollView sv = new ScrollView(this);
         sv.setFillViewport(true);
-        inner.setPadding(dp(14), dp(6), dp(14), dp(20));
+        inner.setPadding(dp(14), dp(14), dp(14), dp(20));
         sv.addView(inner);
         return sv;
     }
@@ -381,6 +353,7 @@ public class MainActivity extends Activity {
 
     private View homeScreen() {
         LinearLayout col = column();
+        col.addView(pad(text("Home", 19, Ui.text(this), true), 0, 0, 0, 10));
 
         LinearLayout phone = card();
         phone.addView(text("THIS PHONE", 12, Ui.accent(), true));
@@ -2695,7 +2668,7 @@ public class MainActivity extends Activity {
         alp.topMargin = dp(16);
         about.setLayoutParams(alp);
         about.addView(text("ABOUT", 12, Ui.accent(), true));
-        about.addView(pad(text("LeafHost V0.4.7", 15, Ui.text(this), true), 0, 6, 0, 0));
+        about.addView(pad(text("LeafHost V0.4.8", 15, Ui.text(this), true), 0, 6, 0, 0));
         about.addView(text("Local bot hosting on your phone.\nPowered by J4K iTeach, Inc.",
                 13, Ui.muted(this), false));
         about.addView(pad(text("Runtimes: Python 3.13 with pip, Node.js 18 + TypeScript "
@@ -3100,7 +3073,7 @@ public class MainActivity extends Activity {
     private JSONObject reportDiagnostics() {
         JSONObject d = new JSONObject();
         try {
-            d.put("appVersion", "0.4.7");
+            d.put("appVersion", "0.4.8");
             d.put("androidRelease", String.valueOf(Build.VERSION.RELEASE));
             d.put("androidSdk", Build.VERSION.SDK_INT);
             d.put("manufacturer", String.valueOf(Build.MANUFACTURER));
@@ -3113,7 +3086,7 @@ public class MainActivity extends Activity {
     }
 
     private String diagnosticsText() {
-        return "App version: LeafHost V0.4.7\n"
+        return "App version: LeafHost V0.4.8\n"
                 + "Android: " + Build.VERSION.RELEASE
                 + " (SDK " + Build.VERSION.SDK_INT + ")\n"
                 + "Device: " + Build.MANUFACTURER + " " + Build.MODEL + "\n"
@@ -3177,7 +3150,7 @@ public class MainActivity extends Activity {
             r.put("category", reportCategory);
             r.put("title", title);
             r.put("description", desc);
-            r.put("appVersion", "0.4.7");
+            r.put("appVersion", "0.4.8");
             r.put("createdAt", System.currentTimeMillis());
             if (diagCheck.isChecked()) r.put("diagnostics", reportDiagnostics());
             if (crashCheck.isChecked()) r.put("crashLog", lastCrashLog());
@@ -3196,7 +3169,7 @@ public class MainActivity extends Activity {
             sb.append("\nDiagnostics:\n").append(diagnosticsText()).append('\n');
         } else {
             sb.append("\nLeafHost ID: ").append(Identity.leafHostId(this))
-                    .append("\nApp version: LeafHost V0.4.7\n");
+                    .append("\nApp version: LeafHost V0.4.8\n");
         }
         String crash = r.optString("crashLog", "");
         if (r.has("crashLog")) {
@@ -3371,10 +3344,10 @@ public class MainActivity extends Activity {
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(10000);
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
-                conn.setRequestProperty("User-Agent", "LeafHost/0.4.7");
+                conn.setRequestProperty("User-Agent", "LeafHost/0.4.8");
                 int code = conn.getResponseCode();
                 if (code == 404) {
-                    runOnUiThread(() -> toast("No public release yet. You are on V0.4.7."));
+                    runOnUiThread(() -> toast("No public release yet. You are on V0.4.8."));
                     return;
                 }
                 BufferedReader br = new BufferedReader(
@@ -3389,7 +3362,7 @@ public class MainActivity extends Activity {
                         "https://github.com/J4K-iTeach/LeafHost/releases");
                 runOnUiThread(() -> new AlertDialog.Builder(this)
                         .setTitle("LeafHost Update")
-                        .setMessage("Latest release: " + tag + "\nInstalled: V0.4.7")
+                        .setMessage("Latest release: " + tag + "\nInstalled: V0.4.8")
                         .setPositiveButton("Open release", (d, w) ->
                                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(html))))
                         .setNegativeButton("Later", null)
@@ -3471,7 +3444,7 @@ public class MainActivity extends Activity {
             + "Keep bot tokens secret. Never share them in code, logs, or screenshots.\n\n";
 
     private static final String PRIVACY_TEXT =
-            "LeafHost Privacy Policy (V0.4.7)\n\n"
+            "LeafHost Privacy Policy (V0.4.8)\n\n"
             + "No login is required. Your identity is a random LeafHost ID generated on this device. Losing the device, clearing app data, or performing a factory reset removes the identity unless you restore a backup containing it.\n\n"
             + "What stays on your phone: your bot code, environment secrets and tokens, local databases, logs, and installed packages. Environment secrets are never uploaded and are excluded from backups unless you explicitly enable that option.\n\n"
             + "Activity information: LeafHost records basic activity on this device, such as bots created, started, stopped, or crashed, packages installed, files imported or exported, and permission or backup changes, together with timestamps, your LeafHost ID, and bot name, language, and running state. This information is sent to the LeafHost safety service so that LeafHost moderators can review platform activity and enforce the rules, and a silent heartbeat every 60 seconds while the app or its foreground service is alive reports your LeafHost ID, running-bot count, app version, and platform so moderators can see that you are online. You may view and export your activity log in Settings.\n\n"
@@ -3482,7 +3455,7 @@ public class MainActivity extends Activity {
             + "Powered by J4K iTeach, Inc.\n\n";
 
     private static final String TERMS_TEXT =
-            "LeafHost Terms of Use (V0.4.7)\n\n"
+            "LeafHost Terms of Use (V0.4.8)\n\n"
             + "LeafHost is local hosting software. Your bots run on your phone using your processor, memory, storage, battery, and internet connection. Closing or swiping the app away does not stop running bots. Bots stop when you stop them, use Force Stop, the phone is off or out of battery, or there is no internet. Continuous uptime is not guaranteed.\n\n"
             + "No login is required. Your LeafHost ID is your identity, and you are responsible for keeping your device, backup folder, and bot tokens secure. A lost identity cannot be recovered without your backup.\n\n"
             + "Acceptable use: illegal activity, scams, phishing, stolen tokens or accounts, spam, malware, harassment, copyright abuse, and ban evasion are prohibited. You must follow the terms of Telegram, Discord, and every other platform your bots use. You are responsible for your bots and code, and you should only run code that you trust.\n\n"

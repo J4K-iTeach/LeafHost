@@ -9,7 +9,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Android-8%2B%20(API%2026)-green" alt="Android 8+ (API 26)">
   <img src="https://img.shields.io/badge/ABI-arm64--v8a-lightgrey" alt="arm64-v8a only">
-  <img src="https://img.shields.io/badge/version-0.4.7%20BETA-orange" alt="Version 0.4.7 BETA">
+  <img src="https://img.shields.io/badge/version-0.4.8%20BETA-orange" alt="Version 0.4.8 BETA">
 </p>
 
 <p align="center"><strong>Run Telegram and Discord bots on your own phone — no cloud hosting bill, no login.</strong></p>
@@ -21,7 +21,7 @@ install packages in-app, press **Start**, and watch live logs — all on the
 phone in your hand.
 
 > [!WARNING]
-> **BETA — V0.4.7**
+> **BETA — V0.4.8**
 >
 > - LeafHost is in beta. Expect rough edges and please report bugs with your
 >   device model, Android version and the bot's log output.
@@ -38,6 +38,16 @@ phone in your hand.
 >   backup) and follow masked live-log tails of running bots, as
 >   disclosed in the Privacy Policy. Bot tokens and env secrets are
 >   never uploaded. See [Privacy and moderation](#privacy-and-moderation).
+
+## Screenshots
+
+Real screenshots from the maintainer's Samsung A05 (720×1600, dark theme).
+Note: the status bar honestly shows 2% battery — these are unedited
+real-device captures, not mockups.
+
+| Home | My Bots | Live Logs | Database | Settings |
+|---|---|---|---|---|
+| <img src="docs/assets/screenshots/1-home.png" width="160" alt="LeafHost Home dashboard"> | <img src="docs/assets/screenshots/2-bots.png" width="160" alt="LeafHost My Bots list"> | <img src="docs/assets/screenshots/3-logs.png" width="160" alt="LeafHost Live Logs"> | <img src="docs/assets/screenshots/4-database.png" width="160" alt="LeafHost Database tab"> | <img src="docs/assets/screenshots/5-settings.png" width="160" alt="LeafHost Settings"> |
 
 ## Why LeafHost?
 

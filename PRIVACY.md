@@ -1,4 +1,4 @@
-# LeafHost Privacy Policy (V0.4.7)
+# LeafHost Privacy Policy (V0.4.8)
 
 Powered by J4K iTeach, Inc.
 
