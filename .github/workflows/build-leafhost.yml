@@ -63,10 +63,31 @@ jobs:
           python -m py_compile app/src/main/python/runner.py
           node --check app/src/main/assets/node/supervisor.js
 
-      - name: Build LeafHost debug APK
+      - name: Decode permanent signing keystore (required, no debug fallback)
+        env:
+          LEAFHOST_KEYSTORE_BASE64: ${{ secrets.LEAFHOST_KEYSTORE_BASE64 }}
+          LEAFHOST_KEYSTORE_PASSWORD: ${{ secrets.LEAFHOST_KEYSTORE_PASSWORD }}
+          LEAFHOST_KEY_ALIAS: ${{ secrets.LEAFHOST_KEY_ALIAS }}
+          LEAFHOST_KEY_PASSWORD: ${{ secrets.LEAFHOST_KEY_PASSWORD }}
+        run: |
+          missing=0
+          for v in LEAFHOST_KEYSTORE_BASE64 LEAFHOST_KEYSTORE_PASSWORD LEAFHOST_KEY_ALIAS LEAFHOST_KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then echo "ERROR: GitHub Secret $v is missing. Add it in Settings > Secrets and variables > Actions."; missing=1; fi
+          done
+          if [ "$missing" = "1" ]; then exit 1; fi
+          echo "$LEAFHOST_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/leafhost-release.keystore"
+          keytool -list -keystore "$RUNNER_TEMP/leafhost-release.keystore" -storepass "$LEAFHOST_KEYSTORE_PASSWORD" -alias "$LEAFHOST_KEY_ALIAS" > /dev/null
+          echo "Permanent keystore verified for alias $LEAFHOST_KEY_ALIAS"
+
+      - name: Build LeafHost release APK (permanently signed)
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/leafhost-release.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.LEAFHOST_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.LEAFHOST_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.LEAFHOST_KEY_PASSWORD }}
         run: |
           set -o pipefail
-          gradle :app:assembleDebug --stacktrace --no-daemon 2>&1 | tee build.log
+          gradle :app:assembleRelease --stacktrace --no-daemon 2>&1 | tee build.log
 
       - name: Show first build errors
         if: failure()
@@ -86,13 +107,13 @@ jobs:
       - name: Rename APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/LeafHost.apk"
+          cp app/build/outputs/apk/release/app-release.apk "dist/LeafHost.apk"
           ls -lh dist
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LeafHost-V0.2-APK
+          name: LeafHost-V0.3.2-APK
           path: dist/LeafHost.apk
 
       - name: Publish latest release
