@@ -11,5 +11,6 @@
 </g>
 <text x="430" y="165" font-family="Arial,Helvetica,sans-serif" font-size="84" font-weight="bold" fill="#ffffff">LeafHost</text>
 <text x="433" y="220" font-family="Arial,Helvetica,sans-serif" font-size="30" fill="#bbf7d0">Run your bots locally on your phone</text>
-<text x="433" y="262" font-family="Arial,Helvetica,sans-serif" font-size="24" fill="#86efac">Python · Node.js · TypeScript · Java — live logs, packages, database</text>
+<text x="433" y="258" font-family="Arial,Helvetica,sans-serif" font-size="24" fill="#86efac">Python · Node.js · TypeScript · Java</text>
+<text x="433" y="292" font-family="Arial,Helvetica,sans-serif" font-size="24" fill="#86efac">Live logs · Packages · Database</text>
 </svg>
