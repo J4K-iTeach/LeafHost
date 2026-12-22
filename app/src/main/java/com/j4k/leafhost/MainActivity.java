@@ -51,6 +51,9 @@ import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.FileOutputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -59,7 +62,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * LeafHost V0.3.9 - local bot hosting on this phone. Platform safety
+ * LeafHost V0.4.0 - local bot hosting on this phone. Platform safety
  * review is handled by LeafHost moderators, as disclosed in the Privacy Policy.
  * Programmatic native Views, compact dark-emerald UI matching the preview:
  * Home / Bots / Logs / Database / Settings, real bot avatars, live logs.
@@ -107,6 +110,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        installCrashHandler();
         BotEngine.init(this);
         Identity.leafHostId(this);
         // User-side relay sync (register/activity/bots/status/review upload).
@@ -127,6 +131,7 @@ public class MainActivity extends Activity {
         }));
         buildShell();
         showTab(TAB_HOME);
+        maybeShowCrashLog();
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -181,6 +186,59 @@ public class MainActivity extends Activity {
             showTab(TAB_HOME);
         } else {
             super.onBackPressed();
+        }
+    }
+
+    // ------------------------------------------------------------- crashes
+
+    private static boolean crashHandlerInstalled = false;
+
+    /** Write any uncaught crash to filesDir/crash.log, then delegate. */
+    private void installCrashHandler() {
+        if (crashHandlerInstalled) return;
+        crashHandlerInstalled = true;
+        final Thread.UncaughtExceptionHandler previous =
+                Thread.getDefaultUncaughtExceptionHandler();
+        final Context app = getApplicationContext();
+        Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
+            try {
+                StringWriter sw = new StringWriter();
+                error.printStackTrace(new PrintWriter(sw));
+                File f = new File(app.getFilesDir(), "crash.log");
+                try (FileOutputStream out = new FileOutputStream(f)) {
+                    out.write((new java.util.Date() + " thread=" + thread.getName()
+                            + "\n" + sw).getBytes(StandardCharsets.UTF_8));
+                }
+            } catch (Throwable ignored) {
+            }
+            if (previous != null) previous.uncaughtException(thread, error);
+        });
+    }
+
+    private void maybeShowCrashLog() {
+        try {
+            File f = new File(getFilesDir(), "crash.log");
+            if (!f.isFile() || f.length() == 0) return;
+            long seen = Ui.prefs(this).getLong("crash_log_seen", 0);
+            if (f.lastModified() <= seen) return;
+            Ui.prefs(this).edit().putLong("crash_log_seen", f.lastModified()).apply();
+            String log = BotStore.readText(f);
+            if (log.length() > 3000) log = log.substring(0, 3000);
+            final String shown = log;
+            new AlertDialog.Builder(this)
+                    .setTitle("LeafHost crashed last time")
+                    .setMessage("Sorry about that. The crash was saved. "
+                            + "You can copy it and send it for a fix.\n\n" + shown)
+                    .setPositiveButton("Copy crash log", (d, w) -> {
+                        ClipboardManager cm = (ClipboardManager)
+                                getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm != null) cm.setPrimaryClip(
+                                ClipData.newPlainText("LeafHost crash", shown));
+                        toast("Crash log copied");
+                    })
+                    .setNegativeButton("Close", null)
+                    .show();
+        } catch (Throwable ignored) {
         }
     }
 
@@ -521,15 +579,59 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------- create wizard
 
     private void showCreateBot() {
-        if (Identity.isBanned(this)) {
-            toast("Your account is suspended. New bots cannot be created.");
-            return;
+        try {
+            if (Identity.isBanned(this)) {
+                toast("Your account is suspended. New bots cannot be created.");
+                return;
+            }
+            wizardStep = 1;
+            wizPlatform = "Telegram";
+            wizLanguage = "python";
+            wizName = "";
+            showOverlay("create");
+        } catch (Throwable e) {
+            // New Bot must never crash the app: log and fall back to a
+            // simple create dialog.
+            try { LogStore.add("system", "ERROR", "Create wizard failed: " + e); }
+            catch (Throwable ignored) {}
+            showCreateBotFallback();
         }
-        wizardStep = 1;
-        wizPlatform = "Telegram";
-        wizLanguage = "python";
-        wizName = "";
-        showOverlay("create");
+    }
+
+    private void showCreateBotFallback() {
+        try {
+            EditText input = new EditText(this);
+            input.setHint("Bot name");
+            input.setSingleLine(true);
+            new AlertDialog.Builder(this)
+                    .setTitle("Create Bot")
+                    .setMessage("Choose a platform. Python template will be used.")
+                    .setView(input)
+                    .setPositiveButton("Telegram", (d, w) ->
+                            createBotSimple(input.getText().toString(), "Telegram"))
+                    .setNeutralButton("Discord", (d, w) ->
+                            createBotSimple(input.getText().toString(), "Discord"))
+                    .setNegativeButton("Cancel", null)
+                    .show();
+        } catch (Throwable e) {
+            toast("Could not open Create Bot. Please restart LeafHost.");
+        }
+    }
+
+    private void createBotSimple(String rawName, String platform) {
+        try {
+            String name = rawName == null ? "" : rawName.trim();
+            if (name.isEmpty()) name = platform + " Bot";
+            String template = BotStore.templateFor(platform, "python");
+            BotStore.Bot bot = BotStore.create(this, name, platform, template,
+                    "python", BotStore.templateCode(template));
+            BotStore.addStructuredTemplate(bot);
+            overlay = null;
+            detailTab = 0;
+            openDetail(bot.id);
+        } catch (Throwable e) {
+            toast("Create failed: " + e.getMessage());
+        }
     }
 
     private View wizardScreen() {
@@ -2500,7 +2602,7 @@ public class MainActivity extends Activity {
         alp.topMargin = dp(16);
         about.setLayoutParams(alp);
         about.addView(text("ABOUT", 12, Ui.accent(), true));
-        about.addView(pad(text("LeafHost V0.3.9", 15, Ui.text(this), true), 0, 6, 0, 0));
+        about.addView(pad(text("LeafHost V0.4.0", 15, Ui.text(this), true), 0, 6, 0, 0));
         about.addView(text("Local bot hosting on your phone.\nPowered by J4K iTeach, Inc.",
                 13, Ui.muted(this), false));
         about.addView(pad(text("Runtimes: Python 3.13 with pip, Node.js 18 + TypeScript "
@@ -2671,7 +2773,17 @@ public class MainActivity extends Activity {
         content.removeAllViews();
         View screen;
         switch (name) {
-            case "create": screen = wizardScreen(); break;
+            case "create":
+                try {
+                    screen = wizardScreen();
+                } catch (Throwable e) {
+                    try { LogStore.add("system", "ERROR", "Create wizard failed: " + e); }
+                    catch (Throwable ignored) {}
+                    overlay = null;
+                    showCreateBotFallback();
+                    return;
+                }
+                break;
             case "permissions": screen = permissionsScreen(); break;
             case "activity": screen = activityScreen(); break;
             default: screen = settingsScreen(); break;
@@ -2833,10 +2945,10 @@ public class MainActivity extends Activity {
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(10000);
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
-                conn.setRequestProperty("User-Agent", "LeafHost/0.3.9");
+                conn.setRequestProperty("User-Agent", "LeafHost/0.4.0");
                 int code = conn.getResponseCode();
                 if (code == 404) {
-                    runOnUiThread(() -> toast("No public release yet. You are on V0.3.9."));
+                    runOnUiThread(() -> toast("No public release yet. You are on V0.4.0."));
                     return;
                 }
                 BufferedReader br = new BufferedReader(
@@ -2851,7 +2963,7 @@ public class MainActivity extends Activity {
                         "https://github.com/J4K-iTeach/LeafHost/releases");
                 runOnUiThread(() -> new AlertDialog.Builder(this)
                         .setTitle("LeafHost Update")
-                        .setMessage("Latest release: " + tag + "\nInstalled: V0.3.9")
+                        .setMessage("Latest release: " + tag + "\nInstalled: V0.4.0")
                         .setPositiveButton("Open release", (d, w) ->
                                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(html))))
                         .setNegativeButton("Later", null)
@@ -2933,7 +3045,7 @@ public class MainActivity extends Activity {
             + "Keep bot tokens secret. Never share them in code, logs, or screenshots.\n\n";
 
     private static final String PRIVACY_TEXT =
-            "LeafHost Privacy Policy (V0.3.9)\n\n"
+            "LeafHost Privacy Policy (V0.4.0)\n\n"
             + "No login is required. Your identity is a random LeafHost ID generated on this device. Losing the device, clearing app data, or performing a factory reset removes the identity unless you restore a backup containing it.\n\n"
             + "What stays on your phone: your bot code, environment secrets and tokens, local databases, logs, and installed packages. Environment secrets are never uploaded and are excluded from backups unless you explicitly enable that option.\n\n"
             + "Activity information: LeafHost records basic activity on this device, such as bots created, started, stopped, or crashed, packages installed, files imported or exported, and permission or backup changes, together with timestamps, your LeafHost ID, and bot name, language, and running state. When the LeafHost safety service is connected, this information may be sent to that service so that LeafHost moderators can review platform activity and enforce the rules. You may view and export your activity log in Settings.\n\n"
@@ -2943,7 +3055,7 @@ public class MainActivity extends Activity {
             + "Powered by J4K iTeach, Inc.\n\n";
 
     private static final String TERMS_TEXT =
-            "LeafHost Terms of Use (V0.3.9)\n\n"
+            "LeafHost Terms of Use (V0.4.0)\n\n"
             + "LeafHost is local hosting software. Your bots run on your phone using your processor, memory, storage, battery, and internet connection. Closing or swiping the app away does not stop running bots. Bots stop when you stop them, use Force Stop, the phone is off or out of battery, or there is no internet. Continuous uptime is not guaranteed.\n\n"
             + "No login is required. Your LeafHost ID is your identity, and you are responsible for keeping your device, backup folder, and bot tokens secure. A lost identity cannot be recovered without your backup.\n\n"
             + "Acceptable use: illegal activity, scams, phishing, stolen tokens or accounts, spam, malware, harassment, copyright abuse, and ban evasion are prohibited. You must follow the terms of Telegram, Discord, and every other platform your bots use. You are responsible for your bots and code, and you should only run code that you trust.\n\n"

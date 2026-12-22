@@ -1,3 +1,16 @@
+# LeafHost V0.4.0 (BETA)
+
+Local bot hosting on your phone. Powered by J4K iTeach, Inc.
+
+- Fixed pip installs failing for every package: the requirement parser
+  matched only the first letter of the package name (discord.py was
+  resolved as "d"). discord.py, pyrogram and pytz now resolve correctly.
+- Fixed New Bot crash: brand icon vector paths normalized for Android
+  (packed SVG arc flags), icon drawing can no longer crash a screen, and
+  the Create wizard has a crash guard with a simple fallback dialog.
+- Crash log saved on any uncaught crash and shown on next launch with a
+  Copy button.
+
 # LeafHost V0.3.9 (BETA)
 
 Local bot hosting on your phone. Powered by J4K iTeach, Inc.

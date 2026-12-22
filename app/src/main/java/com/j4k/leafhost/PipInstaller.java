@@ -270,8 +270,12 @@ public final class PipInstaller {
         }
     }
 
+    // Name group is greedy: the old alternation
+    // ([A-Za-z0-9]|[A-Za-z0-9][...]*[A-Za-z0-9]) matched the FIRST
+    // single-character branch, so "discord.py" parsed as name "d" +
+    // spec "iscord.py". Keep the whole name in one greedy group.
     private static final Pattern SPEC = Pattern.compile(
-            "^([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9._-]*[A-Za-z0-9])(\\[([^\\]]+)\\])?\\s*(.*)$");
+            "^([A-Za-z0-9][A-Za-z0-9._-]*?)(\\[([^\\]]+)\\])?\\s*((?:===|==|!=|<=|>=|<|>|~=|\\().*)?$");
 
     private static void installOne(File botDir, String spec, Set<String> extras,
                                    Set<String> stack, Progress progress, int depth) throws Exception {
@@ -1143,7 +1147,7 @@ public final class PipInstaller {
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(90000);
             conn.setInstanceFollowRedirects(false);
-            conn.setRequestProperty("User-Agent", "LeafHost/0.3.9 (Android; pip installer)");
+            conn.setRequestProperty("User-Agent", "LeafHost/0.4.0 (Android; pip installer)");
             conn.setRequestProperty("Accept", json ? "application/json" : "*/*");
             int code = conn.getResponseCode();
             if (code >= 300 && code < 400) {

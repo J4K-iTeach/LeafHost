@@ -77,12 +77,19 @@ public final class Ui {
      */
     static void drawBrand(Context c, Canvas canvas, int resId,
                           float x, float y, float s) {
-        Drawable d = c.getDrawable(resId);
-        if (d == null) return;
-        d = d.mutate();
-        d.setBounds(Math.round(x), Math.round(y),
-                Math.round(x + s), Math.round(y + s));
-        d.draw(canvas);
+        // Never let a brand drawable crash a screen: vector path parsing
+        // failures (e.g. packed SVG arc flags) must degrade to the plain
+        // container already drawn by the caller.
+        try {
+            Drawable d = c.getDrawable(resId);
+            if (d == null) return;
+            d = d.mutate();
+            if (d == null) return;
+            d.setBounds(Math.round(x), Math.round(y),
+                    Math.round(x + s), Math.round(y + s));
+            d.draw(canvas);
+        } catch (Throwable ignored) {
+        }
     }
 
     static int platformBrandRes(String platform) {
