@@ -10,8 +10,38 @@ permissions:
 
 jobs:
   build:
+    name: Build ${{ matrix.artifact }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Recommended modern phones. Chaquopy Python 3.13 = 64-bit only.
+          - artifact: LeafHost-arm64-v8a.apk
+            abis: arm64-v8a
+            python: "3.13"
+          # Older 32-bit ARM phones. 32-bit ABIs require Python 3.11.
+          - artifact: LeafHost-armeabi-v7a.apk
+            abis: armeabi-v7a
+            python: "3.11"
+          # 32-bit x86 emulators. Python 3.11; nodejs-mobile has NO x86
+          # libnode.so, so JS/TS bots are unavailable on this build
+          # (stub bridge reports it clearly; Python/Java bots work).
+          - artifact: LeafHost-x86.apk
+            abis: x86
+            python: "3.11"
+          # 64-bit emulators / Chromebooks.
+          - artifact: LeafHost-x86_64.apk
+            abis: x86_64
+            python: "3.13"
+          # ALL architectures in one APK. One Chaquopy version per APK,
+          # so universal uses Python 3.11 for every slice. Node works on
+          # the arm64-v8a/armeabi-v7a/x86_64 slices; x86 slice is
+          # Python/Java only (no x86 libnode upstream).
+          - artifact: LeafHost-universal.apk
+            abis: arm64-v8a,armeabi-v7a,x86,x86_64
+            python: "3.11"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -22,13 +52,13 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Python 3.13 (must match Chaquopy version)
+      - name: Set up Python ${{ matrix.python }} (must match Chaquopy version)
         uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
 
       - name: Verify Python version
-        run: python3.13 --version || python --version
+        run: python --version
 
       - name: Cache nodejs-mobile download
         uses: actions/cache@v4
@@ -37,16 +67,53 @@ jobs:
           key: nodejs-mobile-v18.20.4
 
       - name: Download libnode (nodejs-mobile v18.20.4, SHA-256 verified)
+        env:
+          ABIS: ${{ matrix.abis }}
         run: |
           if [ ! -f /tmp/nodejs-mobile.zip ]; then
             curl -L --fail -o /tmp/nodejs-mobile.zip \
               https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v18.20.4/nodejs-mobile-v18.20.4-android.zip
           fi
           echo "bd7321eaa1a7602fbe0bb87302df2d79d87835cf4363fbdd17c350dbb485c2af  /tmp/nodejs-mobile.zip" | sha256sum -c -
-          mkdir -p app/libnode app/src/main/jniLibs/arm64-v8a
-          unzip -q -o /tmp/nodejs-mobile.zip "bin/arm64-v8a/libnode.so" "include/*" -d app/libnode
-          cp app/libnode/bin/arm64-v8a/libnode.so app/src/main/jniLibs/arm64-v8a/libnode.so
-          ls -lh app/libnode/bin/arm64-v8a/libnode.so app/libnode/include/node/node.h
+          echo "--- libnode ABIs inside the zip ---"
+          unzip -l /tmp/nodejs-mobile.zip | grep -E "bin/[^/]+/libnode\.so" || true
+          mkdir -p app/libnode
+          unzip -q -o /tmp/nodejs-mobile.zip "include/*" -d app/libnode
+          # nodejs-mobile v18.20.4 ships armeabi-v7a, arm64-v8a, x86_64.
+          # There is no 32-bit x86 libnode.so; the x86 slice builds the
+          # stub bridge from CMakeLists.txt instead.
+          IFS=',' read -ra ABI_LIST <<< "$ABIS"
+          for abi in "${ABI_LIST[@]}"; do
+            if unzip -l /tmp/nodejs-mobile.zip | grep -q "bin/$abi/libnode.so"; then
+              mkdir -p "app/src/main/jniLibs/$abi"
+              unzip -q -o /tmp/nodejs-mobile.zip "bin/$abi/libnode.so" -d app/libnode
+              cp "app/libnode/bin/$abi/libnode.so" "app/src/main/jniLibs/$abi/libnode.so"
+              ls -lh "app/src/main/jniLibs/$abi/libnode.so"
+            else
+              echo "NOTE: no libnode.so for $abi in nodejs-mobile v18.20.4 (expected only for x86); stub bridge will be used"
+            fi
+          done
+          ls -lh app/libnode/include/node/node.h
+
+      - name: Fetch PHP CLI (Termux Bionic build, SHA-256 verified)
+        env:
+          ABIS: ${{ matrix.abis }}
+        run: |
+          # tools/fetch-php.py resolves php + recursive Depends from
+          # the official Termux Packages index per ABI, verifies every
+          # .deb SHA-256 against the index, keeps only the DT_NEEDED
+          # closure of php + curated extensions, renames it to
+          # lib*.so in jniLibs/<abi>/ (extracted to the exec-allowed
+          # nativeLibraryDir; app-files downloads cannot exec under
+          # Android 10+ W^X) and rewrites DT_NEEDED with patchelf.
+          # Any missing package/library fails the build closed.
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq patchelf binutils
+          python3 tools/fetch-php.py --abis "$ABIS"
+          echo "--- PHP jniLibs ---"
+          find app/src/main/jniLibs -name "libphp*.so" -exec ls -lh {} \;
+          cat app/src/main/assets/php/php-version.txt
+          cat app/src/main/assets/php/extensions.txt
 
       - name: Install NDK and CMake
         run: |
@@ -79,7 +146,7 @@ jobs:
           keytool -list -keystore "$RUNNER_TEMP/leafhost-release.keystore" -storepass "$LEAFHOST_KEYSTORE_PASSWORD" -alias "$LEAFHOST_KEY_ALIAS" > /dev/null
           echo "Permanent keystore verified for alias $LEAFHOST_KEY_ALIAS"
 
-      - name: Build LeafHost release APK (permanently signed)
+      - name: Build ${{ matrix.artifact }} (permanently signed)
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/leafhost-release.keystore
           KEYSTORE_PASSWORD: ${{ secrets.LEAFHOST_KEYSTORE_PASSWORD }}
@@ -87,7 +154,9 @@ jobs:
           KEY_PASSWORD: ${{ secrets.LEAFHOST_KEY_PASSWORD }}
         run: |
           set -o pipefail
-          gradle :app:assembleRelease --stacktrace --no-daemon 2>&1 | tee build.log
+          gradle :app:assembleRelease --stacktrace --no-daemon \
+            -PleafhostAbis="${{ matrix.abis }}" \
+            -PleafhostPython="${{ matrix.python }}" 2>&1 | tee build.log
 
       - name: Show first build errors
         if: failure()
@@ -101,27 +170,60 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: leafhost-build-log
+          name: leafhost-build-log-${{ matrix.artifact }}
           path: build.log
 
       - name: Rename APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk "dist/LeafHost.apk"
+          cp app/build/outputs/apk/release/app-release.apk "dist/${{ matrix.artifact }}"
           ls -lh dist
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LeafHost-V0.3.2-APK
-          path: dist/LeafHost.apk
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.artifact }}
 
-      - name: Publish latest release
+  release:
+    name: Publish leafhost-latest (all architectures)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout (release notes)
+        uses: actions/checkout@v4
+
+      - name: Download all APK artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: List APKs and add recommended LeafHost.apk (arm64-v8a)
+        run: |
+          ls -lh dist
+          # LeafHost.apk is the exact asset name the in-app update checker
+          # expects; it is the recommended arm64-v8a / Python 3.13 build.
+          cp dist/LeafHost-arm64-v8a.apk dist/LeafHost.apk
+          ls -lh dist
+          for f in LeafHost.apk LeafHost-arm64-v8a.apk LeafHost-armeabi-v7a.apk \
+                   LeafHost-x86.apk LeafHost-x86_64.apk LeafHost-universal.apk; do
+            test -f "dist/$f" || { echo "ERROR: missing dist/$f"; exit 1; }
+          done
+
+      - name: Publish latest release (all six APK files)
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete leafhost-latest --yes --cleanup-tag || true
-          gh release create leafhost-latest dist/LeafHost.apk \
+          gh release create leafhost-latest \
+            dist/LeafHost.apk \
+            dist/LeafHost-arm64-v8a.apk \
+            dist/LeafHost-armeabi-v7a.apk \
+            dist/LeafHost-x86.apk \
+            dist/LeafHost-x86_64.apk \
+            dist/LeafHost-universal.apk \
             --title "LeafHost - latest build (direct APK)" \
             --notes-file docs/RELEASE_NOTES.md \
             --target "$GITHUB_SHA"
