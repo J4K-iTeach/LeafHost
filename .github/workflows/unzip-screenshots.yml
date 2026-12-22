@@ -1,0 +1,17 @@
+name: Unzip screenshots
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          unzip -o leafhost-screenshots-upload.zip
+          rm leafhost-screenshots-upload.zip .github/workflows/unzip-screenshots.yml
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add -A
+          git commit -m "Add HDR LeafHost screenshots"
+          git push
