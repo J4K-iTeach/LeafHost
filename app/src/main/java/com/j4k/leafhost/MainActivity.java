@@ -1873,73 +1873,31 @@ public class MainActivity extends Activity {
     }
 
     private static final String ACCEPTABLE_TEXT =
-            "LeafHost runs your bots locally on your phone. You are responsible for your bots. By accepting you agree to the Terms of Use and Privacy Policy.
-
-"
-            + "Not allowed: illegal services or content; scams, phishing, stolen accounts or tokens; spam or mass unsolicited messages; malware or code that harms people or devices; copyright abuse; evading a ban with a new identity.
-
-"
-            + "Moderation disclosure: LeafHost has no login; your LeafHost ID is your identity. Activity metadata (bot created/started/stopped/crashed, packages installed, files imported/exported, permission changes) is logged and, when the private relay is connected, can be reviewed by the Owner and Moderators using a separate private LeafHost Admin app (not part of this app). On a report or rule violation, bot files (code, manifests, logs) can be uploaded for review, excluding env/secrets, installed packages and databases, with size caps. Env secrets and bot tokens are never uploaded.
-
-"
-            + "Breaking the rules can mean a warning, temporary suspension, or a permanent ban from the LeafHost platform, with an appeal route in Settings. Moderators can warn and temporarily suspend; only the Owner can permanently ban or manage Moderators.
-
-"
-            + "Keep bot tokens secret. Never share them in code, logs, or screenshots.
-
-";
+            "LeafHost runs your bots locally on your phone. You are responsible for your bots. By accepting you agree to the Terms of Use and Privacy Policy.\n\n"
+            + "Not allowed: illegal services or content; scams, phishing, stolen accounts or tokens; spam or mass unsolicited messages; malware or code that harms people or devices; copyright abuse; evading a ban with a new identity.\n\n"
+            + "Moderation disclosure: LeafHost has no login; your LeafHost ID is your identity. Activity metadata (bot created/started/stopped/crashed, packages installed, files imported/exported, permission changes) is logged and, when the private relay is connected, can be reviewed by the Owner and Moderators using a separate private LeafHost Admin app (not part of this app). On a report or rule violation, bot files (code, manifests, logs) can be uploaded for review, excluding env/secrets, installed packages and databases, with size caps. Env secrets and bot tokens are never uploaded.\n\n"
+            + "Breaking the rules can mean a warning, temporary suspension, or a permanent ban from the LeafHost platform, with an appeal route in Settings. Moderators can warn and temporarily suspend; only the Owner can permanently ban or manage Moderators.\n\n"
+            + "Keep bot tokens secret. Never share them in code, logs, or screenshots.\n\n";
 
     private static final String PRIVACY_TEXT =
-            "LeafHost Privacy Policy (V0.3.1)
-
-"
-            + "No login. Your identity is a random LeafHost ID generated on this device. Losing the device, clearing app data, or factory reset loses the identity unless you restore a backup containing it.
-
-"
-            + "What stays on your phone: bot code, env secrets/tokens, local databases, logs, installed packages. Env secrets are never uploaded, never shown to the Owner/Moderators, and are excluded from backups unless you explicitly enable that toggle.
-
-"
-            + "Activity metadata: LeafHost logs metadata events on-device (bot created/started/stopped/crashed, package installed, file imported/exported, permission/backup/ban changes, timestamps, LeafHost ID, bot name/language/running state). When the private relay is connected, this metadata and your bot list (name, language, running state) are sent to the relay so the Owner and Moderators, using a separate private LeafHost Admin app, can review platform activity and enforce the rules. You can view and export your activity log in Settings.
-
-"
-            + "Bot file review: only on a user report or suspected rule violation, bot files (code, package manifests, logs) may be uploaded to the relay and reviewed by the Owner/Moderators in the separate private LeafHost Admin app. Uploads always exclude env/secrets, installed packages (.leafhost-packages, node_modules), databases and binaries, and are size-capped. This is disclosed moderation, so LeafHost is NOT end-to-end private from platform moderation: relay traffic is encrypted in transit (TLS) and at rest on the relay, but the authorized Owner/Moderators can review the metadata and reported files above. We do not claim otherwise.
-
-"
-            + "Never collected: bot tokens, passwords, private chats, contacts, location, or secret code silently. Network traffic goes where your bots send it (Telegram/Discord APIs you configure), package registries when you install packages (PyPI, npm, Maven Central), and the optional GitHub update check.
-
-"
-            + "Backup: if you choose a backup folder, leafhost-backup.zip is written there and survives uninstall. Factory reset or deleting that folder destroys it. Retention: on-device activity is capped and clearable; relay metadata is kept while needed for safety/audit, then deleted. Children: LeafHost is not for children under 13 (or your local minimum age).
-
-"
-            + "Powered by J4K iTeach, Inc.
-
-";
+            "LeafHost Privacy Policy (V0.3.1)\n\n"
+            + "No login. Your identity is a random LeafHost ID generated on this device. Losing the device, clearing app data, or factory reset loses the identity unless you restore a backup containing it.\n\n"
+            + "What stays on your phone: bot code, env secrets/tokens, local databases, logs, installed packages. Env secrets are never uploaded, never shown to the Owner/Moderators, and are excluded from backups unless you explicitly enable that toggle.\n\n"
+            + "Activity metadata: LeafHost logs metadata events on-device (bot created/started/stopped/crashed, package installed, file imported/exported, permission/backup/ban changes, timestamps, LeafHost ID, bot name/language/running state). When the private relay is connected, this metadata and your bot list (name, language, running state) are sent to the relay so the Owner and Moderators, using a separate private LeafHost Admin app, can review platform activity and enforce the rules. You can view and export your activity log in Settings.\n\n"
+            + "Bot file review: only on a user report or suspected rule violation, bot files (code, package manifests, logs) may be uploaded to the relay and reviewed by the Owner/Moderators in the separate private LeafHost Admin app. Uploads always exclude env/secrets, installed packages (.leafhost-packages, node_modules), databases and binaries, and are size-capped. This is disclosed moderation, so LeafHost is NOT end-to-end private from platform moderation: relay traffic is encrypted in transit (TLS) and at rest on the relay, but the authorized Owner/Moderators can review the metadata and reported files above. We do not claim otherwise.\n\n"
+            + "Never collected: bot tokens, passwords, private chats, contacts, location, or secret code silently. Network traffic goes where your bots send it (Telegram/Discord APIs you configure), package registries when you install packages (PyPI, npm, Maven Central), and the optional GitHub update check.\n\n"
+            + "Backup: if you choose a backup folder, leafhost-backup.zip is written there and survives uninstall. Factory reset or deleting that folder destroys it. Retention: on-device activity is capped and clearable; relay metadata is kept while needed for safety/audit, then deleted. Children: LeafHost is not for children under 13 (or your local minimum age).\n\n"
+            + "Powered by J4K iTeach, Inc.\n\n";
 
     private static final String TERMS_TEXT =
-            "LeafHost Terms of Use (V0.3.1)
-
-"
-            + "LeafHost is local hosting software: bots run on your phone using your CPU, RAM, storage, battery and internet. Bots stop when the phone is off, out of battery, offline, or Android stops the app. No 24/7 uptime is guaranteed.
-
-"
-            + "No login: your LeafHost ID is your identity. You are responsible for keeping your device, backup folder and bot tokens safe. A lost identity cannot be recovered by us without your backup.
-
-"
-            + "Acceptable use: no illegal services/content, scams, phishing, stolen tokens/accounts, spam, malware, copyright abuse, or ban evasion. Follow the terms of Telegram, Discord and every platform your bots use. You are responsible for your bots and code; only run code you trust, as bot code is not sandboxed beyond Android app-private storage.
-
-"
-            + "Enforcement: warnings, temporary suspension (Moderator or Owner), and permanent platform ban (Owner only), with appeal via J4K iTeach support using your LeafHost ID. Moderators cannot permanently ban or manage Moderators. Owner/Moderator actions, taken in a separate private LeafHost Admin app that is not part of this app, are audit-logged.
-
-"
-            + "Moderation and encryption: as disclosed in the Privacy Policy, activity metadata and reported bot files can be reviewed by the Owner/Moderators; env secrets never leave your phone. Relay data is encrypted in transit and at rest, but LeafHost is not end-to-end private from platform moderation.
-
-"
-            + "Backups survive uninstall only in your chosen folder; factory reset wipes them. LeafHost is provided as-is without warranty; liability is limited to the maximum extent allowed by law. Updates may change features and these terms; material changes will be disclosed in-app.
-
-"
-            + "Powered by J4K iTeach, Inc.
-
-";
+            "LeafHost Terms of Use (V0.3.1)\n\n"
+            + "LeafHost is local hosting software: bots run on your phone using your CPU, RAM, storage, battery and internet. Bots stop when the phone is off, out of battery, offline, or Android stops the app. No 24/7 uptime is guaranteed.\n\n"
+            + "No login: your LeafHost ID is your identity. You are responsible for keeping your device, backup folder and bot tokens safe. A lost identity cannot be recovered by us without your backup.\n\n"
+            + "Acceptable use: no illegal services/content, scams, phishing, stolen tokens/accounts, spam, malware, copyright abuse, or ban evasion. Follow the terms of Telegram, Discord and every platform your bots use. You are responsible for your bots and code; only run code you trust, as bot code is not sandboxed beyond Android app-private storage.\n\n"
+            + "Enforcement: warnings, temporary suspension (Moderator or Owner), and permanent platform ban (Owner only), with appeal via J4K iTeach support using your LeafHost ID. Moderators cannot permanently ban or manage Moderators. Owner/Moderator actions, taken in a separate private LeafHost Admin app that is not part of this app, are audit-logged.\n\n"
+            + "Moderation and encryption: as disclosed in the Privacy Policy, activity metadata and reported bot files can be reviewed by the Owner/Moderators; env secrets never leave your phone. Relay data is encrypted in transit and at rest, but LeafHost is not end-to-end private from platform moderation.\n\n"
+            + "Backups survive uninstall only in your chosen folder; factory reset wipes them. LeafHost is provided as-is without warranty; liability is limited to the maximum extent allowed by law. Updates may change features and these terms; material changes will be disclosed in-app.\n\n"
+            + "Powered by J4K iTeach, Inc.\n\n";
 
     // ------------------------------------------------------------------ results
 
