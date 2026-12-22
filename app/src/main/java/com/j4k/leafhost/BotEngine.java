@@ -34,6 +34,7 @@ public final class BotEngine {
         public boolean running;
         public long startedAt;
         public int restarts;
+        public long nextRestartAt;
         public String lastError = "";
     }
 
@@ -66,6 +67,7 @@ public final class BotEngine {
             boolean wasStop = STOP_REQUESTED.remove(botId);
             st.running = false;
             if (error != null && !error.isEmpty()) st.lastError = error;
+            if (wasStop || error == null || error.isEmpty()) removeDesired(botId);
             persistRunning();
             if (error != null && !error.isEmpty() && appCtx != null) {
                 ActivityLog.record(appCtx, "bot_crashed", botId,
@@ -77,6 +79,7 @@ public final class BotEngine {
                     && st.restarts < 5) {
                 st.restarts++;
                 long delay = Math.min(60, (long) Math.pow(2, st.restarts)) * 1000L;
+                st.nextRestartAt = System.currentTimeMillis() + delay;
                 LogStore.add(botId, "WARN",
                         "Crashed. Auto-restart " + st.restarts + "/5 in " + (delay / 1000) + "s");
                 MAIN.postDelayed(() -> {
@@ -84,7 +87,11 @@ public final class BotEngine {
                     if (bot != null && !state(botId).running) start(appCtx, bot, true);
                 }, delay);
             } else if (!wasStop && error != null && !error.isEmpty()) {
-                LogStore.add(botId, "ERROR", "Bot crashed and will not auto-restart");
+                // Desired state kept: the 24/7 watchdog retries with a
+                // longer backoff instead of giving up permanently.
+                st.nextRestartAt = System.currentTimeMillis() + 5 * 60 * 1000L;
+                LogStore.add(botId, "ERROR",
+                        "Bot crashed. Watchdog will retry in about 5 minutes.");
             }
             updateService();
         }
@@ -111,6 +118,75 @@ public final class BotEngine {
             BotStore.Bot bot = BotStore.get(appCtx, botId);
             if (bot != null) MAIN.post(() -> stop(appCtx, bot));
         }
+    }
+
+    // ---- 24/7 desired state ----------------------------------------------
+    // Bots the user started stay "desired running" across process kill,
+    // swipe-close, app update and reboot, until the user stops them.
+    public static Set<String> desiredRunning(Context c) {
+        init(c);
+        Set<String> ids = new HashSet<>(
+                Ui.prefs(appCtx).getStringSet("desired_running", new HashSet<>()));
+        if (ids.isEmpty()) { // migrate pre-V0.3.5 snapshot
+            ids.addAll(Ui.prefs(appCtx).getStringSet("was_running", new HashSet<>()));
+        }
+        return ids;
+    }
+
+    private static void addDesired(String botId) {
+        if (appCtx == null) return;
+        Set<String> ids = desiredRunning(appCtx);
+        ids.add(botId);
+        Ui.prefs(appCtx).edit().putStringSet("desired_running", ids)
+                .putStringSet("was_running", ids).apply();
+        KeepAlive.scheduleWatchdog(appCtx);
+    }
+
+    private static void removeDesired(String botId) {
+        if (appCtx == null) return;
+        Set<String> ids = desiredRunning(appCtx);
+        ids.remove(botId);
+        Ui.prefs(appCtx).edit().putStringSet("desired_running", ids)
+                .putStringSet("was_running", ids).apply();
+        if (ids.isEmpty()) KeepAlive.cancelWatchdog(appCtx);
+    }
+
+    /** Resume every desired-running bot that is not currently running. */
+    public static void resumeDesired(Context c, String reason) {
+        init(c);
+        if (Identity.isBanned(appCtx)) return;
+        refreshNodeStates();
+        boolean any = false;
+        for (String id : desiredRunning(appCtx)) {
+            BotStore.Bot bot = BotStore.get(appCtx, id);
+            if (bot == null) { removeDesired(id); continue; }
+            any = true;
+            if (isRunning(id)) continue;
+            if (state(id).nextRestartAt > System.currentTimeMillis()) continue;
+            LogStore.add(id, "INFO", "24/7 resume (" + reason + "): " + bot.name);
+            start(appCtx, bot, true);
+        }
+        if (any) { ensureService(); KeepAlive.scheduleWatchdog(appCtx); }
+    }
+
+    /** Periodic health check: crashed bots, dead Node process, service. */
+    public static void watchdog(Context c, String reason) {
+        init(c);
+        Ui.prefs(appCtx).edit()
+                .putLong("last_watchdog", System.currentTimeMillis()).apply();
+        if (desiredRunning(appCtx).isEmpty()) return;
+        refreshNodeStates();
+        // Node desired but :node process dead -> restart the engine.
+        boolean nodeWanted = false;
+        for (String id : desiredRunning(appCtx)) {
+            BotStore.Bot b = BotStore.get(appCtx, id);
+            if (b != null && ("node".equals(b.language)
+                    || "typescript".equals(b.language))) nodeWanted = true;
+        }
+        if (nodeWanted) ensureNodeService();
+        resumeDesired(appCtx, reason);
+        checkScheduledRestarts(appCtx);
+        ensureService();
     }
 
     /** Scheduled restart: per-bot interval hours in prefs (0 = off). */
@@ -300,6 +376,7 @@ public final class BotEngine {
                     + "Your code is saved locally; Python, Node.js and TypeScript run today.");
             return;
         }
+        addDesired(bot.id);
         if ("node".equals(bot.language) || "typescript".equals(bot.language)) {
             State st0 = state(bot.id);
             if (st0.running) return;
@@ -357,6 +434,8 @@ public final class BotEngine {
 
     public static void stop(Context c, BotStore.Bot bot) {
         init(c);
+        removeDesired(bot.id);
+        state(bot.id).nextRestartAt = 0;
         ActivityLog.record(appCtx, "bot_stopped", bot.id, bot.name);
         if ("node".equals(bot.language) || "typescript".equals(bot.language)) {
             java.util.Set<String> desired = readDesired();
@@ -392,17 +471,31 @@ public final class BotEngine {
 
     public static void stopAll(Context c) {
         init(c);
+        Set<String> ids = desiredRunning(appCtx);
         for (BotStore.Bot bot : BotStore.list(appCtx)) {
-            if (isRunning(bot.id)) stop(appCtx, bot);
+            if (isRunning(bot.id) || ids.contains(bot.id)) stop(appCtx, bot);
         }
+        Ui.prefs(appCtx).edit().putStringSet("desired_running", new HashSet<>())
+                .putStringSet("was_running", new HashSet<>()).apply();
+        KeepAlive.cancelWatchdog(appCtx);
+        updateService();
+    }
+
+    public static long longestUptimeMs() {
+        long best = 0;
+        for (State st : STATES.values()) {
+            if (st.running && st.startedAt > 0) {
+                best = Math.max(best, System.currentTimeMillis() - st.startedAt);
+            }
+        }
+        return best;
     }
 
     private static void persistRunning() {
+        // Desired state is authoritative (addDesired/removeDesired);
+        // was_running mirrors it for boot/update resume.
         if (appCtx == null) return;
-        Set<String> ids = new HashSet<>();
-        for (Map.Entry<String, State> e : STATES.entrySet()) {
-            if (e.getValue().running) ids.add(e.getKey());
-        }
+        Set<String> ids = desiredRunning(appCtx);
         Ui.prefs(appCtx).edit().putStringSet("was_running", ids).apply();
     }
 

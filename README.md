@@ -9,7 +9,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Android-8%2B%20(API%2026)-green" alt="Android 8+ (API 26)">
   <img src="https://img.shields.io/badge/ABI-arm64--v8a-lightgrey" alt="arm64-v8a only">
-  <img src="https://img.shields.io/badge/version-0.3.3%20BETA-orange" alt="Version 0.3.3 BETA">
+  <img src="https://img.shields.io/badge/version-0.3.5%20BETA-orange" alt="Version 0.3.5 BETA">
 </p>
 
 <p align="center"><strong>Run Telegram and Discord bots on your own phone — no cloud hosting bill, no login.</strong></p>
@@ -21,7 +21,7 @@ install packages in-app, press **Start**, and watch live logs — all on the
 phone in your hand.
 
 > [!WARNING]
-> **BETA — V0.3.3**
+> **BETA — V0.3.5**
 >
 > - LeafHost is in beta. Expect rough edges and please report bugs with your
 >   device model, Android version and the bot's log output.
@@ -44,15 +44,20 @@ phone in your hand.
 | Resources | Fixed plan limits | Your phone's CPU, RAM and storage |
 | Best for | Production bots that must never sleep | Personal, learning and small community bots |
 
-### Honest limits: this is not 24/7 hosting
+### 24/7 on your phone — honest limits
 
-LeafHost does **not** make your phone a data centre. Bots stop if the phone
-is switched off, out of battery, offline, in deep sleep, or if Android kills
-the app. A foreground service, battery-optimization exemption, keep-awake and
-auto-restart options reduce interruptions — they do not remove them. If your
-bot must answer at 3 a.m. while your phone is off, use cloud hosting. If you
-want a free, private, always-with-you host for personal bots, LeafHost is
-built for you.
+Started bots are designed to run 24/7 while your phone is on: closing or
+swiping LeafHost away from Recents does **not** stop them. A foreground
+service with a persistent notification, desired-state resume after process
+kill, app update and reboot, a watchdog health check, wake/Wi-Fi locks and
+crash auto-restart keep them alive. For best results allow **unrestricted
+battery** when LeafHost asks; on Samsung phones also add LeafHost under
+Settings > Battery > Background usage limits > Never sleeping apps.
+
+LeafHost does **not** make your phone a data centre. Bots stop if you stop
+them, use Force Stop, the phone is switched off or out of battery, or there
+is no internet. If your bot must answer while your phone is off, use cloud
+hosting.
 
 ## Features
 
@@ -66,7 +71,7 @@ built for you.
 | Env editor | `KEY=VALUE` secrets editor in app-private storage; values are masked in logs |
 | Live logs | Per-bot and All views, timestamps, coloured INFO/OK/MSG/DB/WARN/ERROR levels, auto-scroll, pause, search, copy, share, clear, capped buffer with file rotation |
 | Local database | Per-bot SQLite database, table list with row counts, read-only SELECT console, export `.db` |
-| Runtime stability | Foreground service, cooperative stop, crash capture, auto-restart with backoff, scheduled restart, log-flood resource guard, optional keep-awake and auto-start after reboot, force-restart engine |
+| Runtime stability | Foreground service, cooperative stop, crash capture, auto-restart with backoff, scheduled restart, log-flood resource guard, 24/7 desired-state resume (swipe-close, update, reboot), watchdog, keep-awake and auto-start on by default, force-restart engine |
 | Backup | Auto/manual backup of bot code and manifests to a folder you choose (Storage Access Framework, persisted permission). The backup **survives uninstall** and restore is offered on reinstall. Env secrets are excluded by default, and a factory reset wipes the backup folder too |
 | Permissions onboarding | Guided setup for notifications, battery **unrestricted**, foreground service, backup folder and boot auto-start, each with live status and an Allow action |
 | No login | No account, no password. A copyable LeafHost ID (device identity) lives in Settings |

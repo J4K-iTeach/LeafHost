@@ -5,7 +5,11 @@ import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 
@@ -50,9 +54,157 @@ public final class Ui {
     }
 
     public static int platformColor(String platform) {
-        if ("Telegram".equals(platform)) return 0xFF0E7490;
-        if ("Discord".equals(platform)) return 0xFF4338CA;
+        if ("Telegram".equals(platform)) return 0xFF229ED9;
+        if ("Discord".equals(platform)) return 0xFF5865F2;
         return 0xFF14532D;
+    }
+
+    /** Bordered container card; selected = green border. */
+    public static GradientDrawable selectableCardBg(Context c, boolean selected) {
+        GradientDrawable g = round(c, card(c), 16);
+        g.setStroke(Math.max(1, dp(c, selected ? 2 : 1)),
+                selected ? accent() : border(c));
+        return g;
+    }
+
+    /** Draw the Telegram plane / Discord mark in white inside a box. */
+    static void drawPlatformMark(Canvas canvas, Paint p, String platform,
+                                 float x, float y, float s) {
+        p.setStyle(Paint.Style.FILL);
+        if ("Telegram".equals(platform)) {
+            p.setColor(Color.WHITE);
+            Path plane = new Path();
+            plane.moveTo(x + s * 0.08f, y + s * 0.52f);
+            plane.lineTo(x + s * 0.94f, y + s * 0.10f);
+            plane.lineTo(x + s * 0.66f, y + s * 0.92f);
+            plane.lineTo(x + s * 0.46f, y + s * 0.66f);
+            plane.lineTo(x + s * 0.24f, y + s * 0.80f);
+            plane.lineTo(x + s * 0.30f, y + s * 0.58f);
+            plane.close();
+            canvas.drawPath(plane, p);
+        } else if ("Discord".equals(platform)) {
+            // Clean approximation of the Discord controller/face mark.
+            p.setColor(Color.WHITE);
+            Path head = new Path();
+            head.moveTo(x + s * 0.20f, y + s * 0.30f);
+            head.cubicTo(x + s * 0.30f, y + s * 0.16f, x + s * 0.42f, y + s * 0.14f,
+                    x + s * 0.50f, y + s * 0.20f);
+            head.cubicTo(x + s * 0.58f, y + s * 0.14f, x + s * 0.70f, y + s * 0.16f,
+                    x + s * 0.80f, y + s * 0.30f);
+            head.cubicTo(x + s * 0.92f, y + s * 0.52f, x + s * 0.90f, y + s * 0.74f,
+                    x + s * 0.82f, y + s * 0.88f);
+            head.cubicTo(x + s * 0.72f, y + s * 0.94f, x + s * 0.62f, y + s * 0.92f,
+                    x + s * 0.58f, y + s * 0.84f);
+            head.lineTo(x + s * 0.42f, y + s * 0.84f);
+            head.cubicTo(x + s * 0.38f, y + s * 0.92f, x + s * 0.28f, y + s * 0.94f,
+                    x + s * 0.18f, y + s * 0.88f);
+            head.cubicTo(x + s * 0.10f, y + s * 0.74f, x + s * 0.08f, y + s * 0.52f,
+                    x + s * 0.20f, y + s * 0.30f);
+            head.close();
+            canvas.drawPath(head, p);
+            p.setColor(0xFF5865F2);
+            canvas.drawCircle(x + s * 0.36f, y + s * 0.55f, s * 0.075f, p);
+            canvas.drawCircle(x + s * 0.64f, y + s * 0.55f, s * 0.075f, p);
+        }
+    }
+
+    /** Large clean platform icon: Telegram, Discord, Custom, Import. */
+    public static class PlatformIconView extends View {
+        private final String platform;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        public PlatformIconView(Context c, String platform) {
+            super(c); this.platform = platform == null ? "Custom" : platform;
+        }
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth(), h = getHeight(), s = Math.min(w, h);
+            float x = (w - s) / 2f, y = (h - s) / 2f;
+            p.setStyle(Paint.Style.FILL);
+            if ("Telegram".equals(platform)) {
+                p.setColor(0xFF229ED9);
+                canvas.drawCircle(w / 2f, h / 2f, s / 2f, p);
+                drawPlatformMark(canvas, p, platform, x + s * 0.16f, y + s * 0.18f, s * 0.68f);
+            } else if ("Discord".equals(platform)) {
+                p.setColor(0xFF5865F2);
+                canvas.drawRoundRect(new RectF(x, y, x + s, y + s), s * 0.28f, s * 0.28f, p);
+                drawPlatformMark(canvas, p, platform, x + s * 0.13f, y + s * 0.15f, s * 0.74f);
+            } else if ("Import".equals(platform)) {
+                p.setColor(accentSoft(getContext()));
+                canvas.drawRoundRect(new RectF(x, y, x + s, y + s), s * 0.28f, s * 0.28f, p);
+                p.setColor(accent());
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(s * 0.09f);
+                p.setStrokeCap(Paint.Cap.ROUND);
+                p.setStrokeJoin(Paint.Join.ROUND);
+                Path arrow = new Path();
+                arrow.moveTo(w / 2f, y + s * 0.18f);
+                arrow.lineTo(w / 2f, y + s * 0.58f);
+                arrow.moveTo(w / 2f - s * 0.16f, y + s * 0.42f);
+                arrow.lineTo(w / 2f, y + s * 0.60f);
+                arrow.lineTo(w / 2f + s * 0.16f, y + s * 0.42f);
+                arrow.moveTo(x + s * 0.18f, y + s * 0.66f);
+                arrow.lineTo(x + s * 0.18f, y + s * 0.84f);
+                arrow.lineTo(x + s * 0.82f, y + s * 0.84f);
+                arrow.lineTo(x + s * 0.82f, y + s * 0.66f);
+                canvas.drawPath(arrow, p);
+                p.setStyle(Paint.Style.FILL);
+            } else { // Custom: clean terminal mark
+                p.setColor(0xFF14532D);
+                canvas.drawRoundRect(new RectF(x, y, x + s, y + s), s * 0.28f, s * 0.28f, p);
+                p.setColor(0xFF4ADE80);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(s * 0.10f);
+                p.setStrokeCap(Paint.Cap.ROUND);
+                p.setStrokeJoin(Paint.Join.ROUND);
+                Path term = new Path();
+                term.moveTo(x + s * 0.24f, y + s * 0.32f);
+                term.lineTo(x + s * 0.46f, y + s * 0.50f);
+                term.lineTo(x + s * 0.24f, y + s * 0.68f);
+                term.moveTo(x + s * 0.54f, y + s * 0.70f);
+                term.lineTo(x + s * 0.78f, y + s * 0.70f);
+                canvas.drawPath(term, p);
+                p.setStyle(Paint.Style.FILL);
+            }
+        }
+    }
+
+    /** Language badge icon (PY / JS / TS / Java / PHP / GO). */
+    public static class LanguageIconView extends View {
+        private final String language;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        public LanguageIconView(Context c, String language) {
+            super(c); this.language = language == null ? "python" : language;
+        }
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth(), h = getHeight(), s = Math.min(w, h);
+            float x = (w - s) / 2f, y = (h - s) / 2f;
+            String label; int fill; int fg = Color.WHITE;
+            switch (language) {
+                case "node": label = "JS"; fill = 0xFFF7DF1E; fg = 0xFF111827; break;
+                case "typescript": label = "TS"; fill = 0xFF3178C6; break;
+                case "java": label = "Java"; fill = 0xFFED8B00; break;
+                case "php": label = "PHP"; fill = 0xFF777BB4; break;
+                case "go": label = "GO"; fill = 0xFF00ADD8; break;
+                default: label = "PY"; fill = 0xFF3776AB; break;
+            }
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(fill);
+            canvas.drawRoundRect(new RectF(x, y, x + s, y + s), s * 0.26f, s * 0.26f, p);
+            if ("python".equals(language)) { // yellow accent corner
+                p.setColor(0xFFFFD343);
+                canvas.drawRoundRect(new RectF(x + s * 0.52f, y + s * 0.52f, x + s, y + s),
+                        s * 0.26f, s * 0.26f, p);
+                p.setColor(fill);
+                canvas.drawRect(x + s * 0.52f, y + s * 0.52f, x + s * 0.80f, y + s * 0.80f, p);
+            }
+            p.setColor(fg);
+            p.setTypeface(Typeface.DEFAULT_BOLD);
+            p.setTextAlign(Paint.Align.CENTER);
+            p.setTextSize(s * (label.length() > 2 ? 0.30f : 0.40f));
+            Paint.FontMetrics fm = p.getFontMetrics();
+            canvas.drawText(label, w / 2f, h / 2f - (fm.ascent + fm.descent) / 2f, p);
+        }
     }
 
     /** Real bot avatar: drawn bot head (antenna, ears, eyes), never a plain circle. */
@@ -94,6 +246,26 @@ public final class Ui {
             canvas.drawCircle(cx - s * 0.15f, cy - s * 0.02f, s * 0.065f, p);
             canvas.drawCircle(cx + s * 0.15f, cy - s * 0.02f, s * 0.065f, p);
             canvas.drawRoundRect(new RectF(cx - s * 0.12f, cy + s * 0.14f, cx + s * 0.12f, cy + s * 0.20f), s * 0.03f, s * 0.03f, p);
+            // platform corner badge (Telegram plane / Discord mark)
+            if ("Telegram".equals(platform) || "Discord".equals(platform)) {
+                float bx = s * 0.20f, by = h - s * 0.20f, br = s * 0.19f;
+                p.setColor(Color.WHITE);
+                canvas.drawCircle(bx, by, br, p);
+                p.setColor(platformColor(platform));
+                canvas.drawCircle(bx, by, br * 0.86f, p);
+                drawPlatformMark(canvas, p, platform,
+                        bx - br * 0.62f, by - br * 0.62f, br * 1.24f);
+            }
+            // platform corner badge (Telegram plane / Discord mark)
+            if ("Telegram".equals(platform) || "Discord".equals(platform)) {
+                float bx = s * 0.20f, by = h - s * 0.20f, br = s * 0.19f;
+                p.setColor(Color.WHITE);
+                canvas.drawCircle(bx, by, br, p);
+                p.setColor(platformColor(platform));
+                canvas.drawCircle(bx, by, br * 0.86f, p);
+                drawPlatformMark(canvas, p, platform,
+                        bx - br * 0.62f, by - br * 0.62f, br * 1.24f);
+            }
             // status dot
             p.setColor(running ? 0xFF34D399 : 0xFF9CA3AF);
             canvas.drawCircle(w - s * 0.12f, h - s * 0.12f, s * 0.09f, p);

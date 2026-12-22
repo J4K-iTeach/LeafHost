@@ -1,0 +1,1 @@
+Create Bot wizard: choose Telegram or Discord, then language, then name. Platform badges, matching templates, compact formal UI, and clearer Acceptable Use, Privacy, and Terms.

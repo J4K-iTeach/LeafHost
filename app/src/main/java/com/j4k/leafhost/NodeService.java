@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo;
 import android.content.res.AssetManager;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.os.Process;
 
 import java.io.File;
@@ -27,6 +28,7 @@ public class NodeService extends Service {
     public static final String ACTION_KILL = "com.j4k.leafhost.NODE_KILL";
     private static final String CHANNEL = "leafhost_node";
     private static boolean nodeStarted;
+    private PowerManager.WakeLock wakeLock;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -38,10 +40,33 @@ public class NodeService extends Service {
             nm.createNotificationChannel(ch);
         }
         startInForeground();
+        applyWakeLock();
+    }
+
+    @Override public void onTaskRemoved(Intent rootIntent) {
+        // Swipe-close must not stop Node bots.
+        appendLog("leafhost", "INFO", "App closed from Recents; Node bots keep running.");
+        super.onTaskRemoved(rootIntent);
+    }
+
+    private void applyWakeLock() {
+        try {
+            if (Ui.prefs(this).getBoolean("keep_awake", true)
+                    && (wakeLock == null || !wakeLock.isHeld())) {
+                PowerManager pm = getSystemService(PowerManager.class);
+                if (pm != null) {
+                    wakeLock = pm.newWakeLock(
+                            PowerManager.PARTIAL_WAKE_LOCK, "LeafHost:node");
+                    wakeLock.setReferenceCounted(false);
+                    wakeLock.acquire(6 * 60 * 60 * 1000L);
+                }
+            }
+        } catch (Exception ignored) {}
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         startInForeground();
+        applyWakeLock();
         if (intent != null && ACTION_KILL.equals(intent.getAction())) {
             appendLog("leafhost", "WARN", "Node engine force-stopped (process restart)");
             stopForeground(STOP_FOREGROUND_REMOVE);
@@ -124,11 +149,13 @@ public class NodeService extends Service {
         PendingIntent pi = PendingIntent.getActivity(this, 1, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification notif = new Notification.Builder(this, CHANNEL)
-                .setContentTitle("LeafHost Node")
+                .setContentTitle("LeafHost Node — running 24/7")
                 .setContentText("Node.js bots running locally")
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentIntent(pi)
                 .setOngoing(true)
+                .setCategory(Notification.CATEGORY_SERVICE)
+                .addAction(new Notification.Action.Builder(null, "Open LeafHost", pi).build())
                 .build();
         try {
             if (Build.VERSION.SDK_INT >= 34) {

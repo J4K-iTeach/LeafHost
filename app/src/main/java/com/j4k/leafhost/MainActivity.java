@@ -58,8 +58,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * LeafHost V0.3.3 - local bot hosting on this phone (public user app;
- * Owner/Moderator moderation lives in a separate private LeafHost Admin app).
+ * LeafHost V0.3.5 - local bot hosting on this phone. Platform safety
+ * review is handled by LeafHost moderators, as disclosed in the Privacy Policy.
  * Programmatic native Views, compact dark-emerald UI matching the preview:
  * Home / Bots / Logs / Database / Settings, real bot avatars, live logs.
  */
@@ -87,6 +87,10 @@ public class MainActivity extends Activity {
     private BotStore.Bot pendingExportDbBot;
     private String overlay = null; // permissions / activity
     private String botSearch = "";
+    private int wizardStep = 1;
+    private String wizPlatform = "Telegram";
+    private String wizLanguage = "python";
+    private String wizName = "";
     private int botSort = 0; // 0 created, 1 name, 2 running first, 3 size
 
     // ------------------------------------------------------------------ life
@@ -154,7 +158,10 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (overlay != null) {
+        if ("create".equals(overlay) && wizardStep > 1) {
+            wizardStep--;
+            showOverlay("create");
+        } else if (overlay != null) {
             overlay = null;
             showTab(TAB_SETTINGS);
         } else if (detailBotId != null) {
@@ -177,22 +184,22 @@ public class MainActivity extends Activity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(16), dp(14), dp(16), dp(8));
+        header.setPadding(dp(14), dp(10), dp(14), dp(6));
 
         ImageView icon = new ImageView(this);
         icon.setImageResource(R.mipmap.ic_launcher);
-        header.addView(icon, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        header.addView(icon, new LinearLayout.LayoutParams(dp(38), dp(38)));
 
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
-        titles.setPadding(dp(12), 0, 0, 0);
-        titles.addView(text("LeafHost", 22, Ui.text(this), true));
-        titles.addView(text("Local bot hosting", 13, Ui.muted(this), false));
+        titles.setPadding(dp(10), 0, 0, 0);
+        titles.addView(text("LeafHost", 18, Ui.text(this), true));
+        titles.addView(text("Local bot hosting", 12, Ui.muted(this), false));
         header.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
-        livePill = text("● LIVE", 13, Ui.onAccent(), true);
-        livePill.setPadding(dp(14), dp(7), dp(14), dp(7));
-        livePill.setBackground(Ui.round(this, Ui.accent(), 20));
+        livePill = text("● LIVE", 11, Ui.onAccent(), true);
+        livePill.setPadding(dp(10), dp(5), dp(10), dp(5));
+        livePill.setBackground(Ui.round(this, Ui.accent(), 16));
         header.addView(livePill);
         root.addView(header);
 
@@ -207,7 +214,7 @@ public class MainActivity extends Activity {
         navBar = new LinearLayout(this);
         navBar.setOrientation(LinearLayout.HORIZONTAL);
         navBar.setBackgroundColor(Ui.navBg(this));
-        navBar.setPadding(dp(4), dp(4), dp(4), dp(6));
+        navBar.setPadding(dp(4), dp(2), dp(4), dp(4));
         root.addView(navBar);
         buildNav();
         setContentView(root);
@@ -226,8 +233,8 @@ public class MainActivity extends Activity {
             item.setPadding(0, dp(2), 0, dp(2));
             // No colored pill/background: selected is green icon + label only.
             item.addView(new Ui.NavIconView(this, t, color),
-                    new LinearLayout.LayoutParams(dp(27), dp(27)));
-            TextView label = text(labels[t], 11, color, selected);
+                    new LinearLayout.LayoutParams(dp(24), dp(24)));
+            TextView label = text(labels[t], 10, color, selected);
             label.setGravity(Gravity.CENTER);
             label.setSingleLine(true);
             item.addView(label);
@@ -235,7 +242,7 @@ public class MainActivity extends Activity {
                 detailBotId = null;
                 showTab(t);
             });
-            navBar.addView(item, new LinearLayout.LayoutParams(0, dp(56), 1));
+            navBar.addView(item, new LinearLayout.LayoutParams(0, dp(52), 1));
         }
     }
 
@@ -274,7 +281,7 @@ public class MainActivity extends Activity {
     private ScrollView scrollOf(LinearLayout inner) {
         ScrollView sv = new ScrollView(this);
         sv.setFillViewport(true);
-        inner.setPadding(dp(16), dp(8), dp(16), dp(24));
+        inner.setPadding(dp(14), dp(6), dp(14), dp(20));
         sv.addView(inner);
         return sv;
     }
@@ -293,7 +300,7 @@ public class MainActivity extends Activity {
         LinearLayout phone = card();
         phone.addView(text("THIS PHONE", 12, Ui.accent(), true));
         phone.addView(text(Build.MANUFACTURER + " " + Build.MODEL + "  ·  Android "
-                + Build.VERSION.RELEASE, 17, Ui.text(this), true));
+                + Build.VERSION.RELEASE, 15, Ui.text(this), true));
 
         ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
         ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
@@ -313,10 +320,14 @@ public class MainActivity extends Activity {
         phone.addView(statRow("BATTERY", pct < 0 ? "—" : pct + "%" + (charging ? " · Charging" : ""),
                 pct < 0 ? 0 : pct / 100f));
         col.addView(phone);
+        PowerManager bpm = (PowerManager) getSystemService(POWER_SERVICE);
+        if (bpm == null || !bpm.isIgnoringBatteryOptimizations(getPackageName())) {
+            col.addView(batterySetupCard());
+        }
 
         LinearLayout head = row();
-        head.setPadding(0, dp(18), 0, dp(8));
-        TextView title = text("My Bots", 20, Ui.text(this), true);
+        head.setPadding(0, dp(14), 0, dp(6));
+        TextView title = text("My Bots", 17, Ui.text(this), true);
         head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         head.addView(primaryBtn("+ New Bot", v -> showCreateBot()));
         col.addView(head);
@@ -330,8 +341,8 @@ public class MainActivity extends Activity {
         }
 
         LinearLayout logHead = row();
-        logHead.setPadding(0, dp(18), 0, dp(8));
-        logHead.addView(text("Live Logs", 20, Ui.text(this), true),
+        logHead.setPadding(0, dp(14), 0, dp(6));
+        logHead.addView(text("Live Logs", 17, Ui.text(this), true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         logHead.addView(ghostBtn("Open Logs", v -> showTab(TAB_LOGS)));
         col.addView(logHead);
@@ -370,7 +381,7 @@ public class MainActivity extends Activity {
     private View botsScreen() {
         LinearLayout col = column();
         LinearLayout head = row();
-        head.addView(text("My Bots", 22, Ui.text(this), true),
+        head.addView(text("My Bots", 19, Ui.text(this), true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         head.addView(primaryBtn("+ New Bot", v -> showCreateBot()));
         col.addView(head);
@@ -405,13 +416,13 @@ public class MainActivity extends Activity {
                 }
             }
         });
-        searchRow.addView(search, new LinearLayout.LayoutParams(0, dp(48), 1));
+        searchRow.addView(search, new LinearLayout.LayoutParams(0, dp(44), 1));
         searchRow.addView(spacer(8));
         String[] sortNames = {"Sort: Created", "Sort: Name", "Sort: Running", "Sort: Size"};
         searchRow.addView(chipBtn(sortNames[botSort], false, v -> {
             botSort = (botSort + 1) % sortNames.length;
             showTab(TAB_BOTS, true);
-        }), new LinearLayout.LayoutParams(dp(132), dp(48)));
+        }), new LinearLayout.LayoutParams(dp(124), dp(44)));
         col.addView(searchRow);
 
         List<BotStore.Bot> bots = BotStore.list(this);
@@ -439,13 +450,13 @@ public class MainActivity extends Activity {
         LinearLayout r = row();
         r.setGravity(Gravity.CENTER_VERTICAL);
         Ui.BotAvatarView avatar = new Ui.BotAvatarView(this, b.platform, running);
-        r.addView(avatar, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        r.addView(avatar, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
         LinearLayout mid = column();
-        mid.setPadding(dp(12), 0, dp(8), 0);
-        mid.addView(text(b.name, 16, Ui.text(this), true));
+        mid.setPadding(dp(10), 0, dp(8), 0);
+        mid.addView(text(b.name, 14, Ui.text(this), true));
         mid.addView(text(b.platform + " · " + b.languageLabel() + " · " + b.mainFile().getName()
-                + " · " + BotStore.humanSize(BotStore.dirSize(b.dir)), 13, Ui.muted(this), false));
+                + " · " + BotStore.humanSize(BotStore.dirSize(b.dir)), 12, Ui.muted(this), false));
         r.addView(mid, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
         LinearLayout right = column();
@@ -461,7 +472,7 @@ public class MainActivity extends Activity {
         card.addView(r);
 
         LinearLayout btns = row();
-        btns.setPadding(0, dp(10), 0, 0);
+        btns.setPadding(0, dp(8), 0, 0);
         if (running) {
             btns.addView(ghostBtn("Stop", v -> { BotEngine.stop(this, b); refreshSoon(); }), weightLp());
             btns.addView(spacer(8));
@@ -487,58 +498,312 @@ public class MainActivity extends Activity {
         }, 600);
     }
 
+    // ---------------------------------------------------------- create wizard
+
     private void showCreateBot() {
-        if (Identity.isBanned(this)) { toast("Banned/suspended: cannot create bots"); return; }
-        String[] options = {
-                "Telegram Bot (Python)",
-                "Discord Webhook Bot (Python)",
-                "Echo Bot + SQLite (Python)",
-                "Blank Python Bot",
-                "Telegram Bot (Node.js)",
-                "Discord Webhook Bot (Node.js)",
-                "Echo Bot (Node.js)",
-                "Blank Node.js Bot",
-                "Telegram Bot (TypeScript)",
-                "Import .py/.js/.ts/.php/.go/.jar/.zip\u2026"};
-        String[] templates = {"telegram", "discord", "echo", "blank",
-                "telegram-node", "discord-node", "echo-node", "blank-node", "telegram-ts"};
-        new AlertDialog.Builder(this)
-                .setTitle("Create Bot")
-                .setItems(options, (d, which) -> {
-                    if (which == options.length - 1) { importBot(); return; }
-                    String template = templates[which];
-                    String language = BotStore.templateLanguage(template);
-                    String platform = template.startsWith("telegram") ? "Telegram"
-                            : template.startsWith("discord") ? "Discord"
-                            : "node".equals(language) ? "Node.js"
-                            : "typescript".equals(language) ? "TypeScript" : "Python";
-                    String defName = template.startsWith("telegram") ? "Telegram Bot"
-                            : template.startsWith("discord") ? "Discord Bot"
-                            : template.startsWith("echo") ? "Echo Bot" : "My Bot";
-                    EditText input = new EditText(this);
-                    input.setText(defName);
-                    input.setSelectAllOnFocus(true);
-                    new AlertDialog.Builder(this)
-                            .setTitle("Bot name")
-                            .setView(input)
-                            .setPositiveButton("Create", (d2, w2) -> {
-                                try {
-                                    String name = input.getText().toString().trim();
-                                    if (name.isEmpty()) name = defName;
-                                    BotStore.Bot bot = BotStore.create(this, name, platform,
-                                            template, language, BotStore.templateCode(template));
-                                    LogStore.add(bot.id, "OK", "Bot created from " + template + " template");
-                                    ActivityLog.record(this, "bot_created", bot.id, bot.name + " (" + language + ")");
-                                    BackupManager.scheduleAutoBackup(this);
-                                    openDetail(bot.id);
-                                } catch (Exception e) {
-                                    toast("Create failed: " + e.getMessage());
-                                }
-                            })
-                            .setNegativeButton("Cancel", null)
-                            .show();
-                })
-                .show();
+        if (Identity.isBanned(this)) {
+            toast("Your account is suspended. New bots cannot be created.");
+            return;
+        }
+        wizardStep = 1;
+        wizPlatform = "Telegram";
+        wizLanguage = "python";
+        wizName = "";
+        showOverlay("create");
+    }
+
+    private View wizardScreen() {
+        LinearLayout col = column();
+        LinearLayout head = row();
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(ghostBtn("‹ Back", v -> {
+            if (wizardStep > 1) { wizardStep--; showOverlay("create"); }
+            else { overlay = null; showTab(TAB_BOTS); }
+        }));
+        head.addView(spacer(10));
+        head.addView(text("Create Bot", 17, Ui.text(this), true));
+        col.addView(head);
+        col.addView(pad(text(wizardStep == 1
+                        ? "Choose the platform for your bot."
+                        : wizardStep == 2
+                        ? "Choose the programming language."
+                        : "Name your bot and confirm the template.",
+                12, Ui.muted(this), false), 0, 6, 0, 10));
+        col.addView(stepIndicator());
+        if (wizardStep == 1) col.addView(wizardPlatformStep());
+        else if (wizardStep == 2) col.addView(wizardLanguageStep());
+        else col.addView(wizardConfirmStep());
+        return scrollOf(col);
+    }
+
+    private View stepIndicator() {
+        LinearLayout r = row();
+        String[] labels = {"1  Platform", "2  Language", "3  Create"};
+        for (int i = 0; i < labels.length; i++) {
+            final int step = i + 1;
+            Button b = chipBtn(labels[i], wizardStep == step, v -> {
+                if (step < wizardStep) { wizardStep = step; showOverlay("create"); }
+            });
+            r.addView(b, weightLp(36));
+            if (i < labels.length - 1) r.addView(spacer(6));
+        }
+        LinearLayout wrap = column();
+        wrap.setPadding(0, 0, 0, dp(12));
+        wrap.addView(r);
+        return wrap;
+    }
+
+    private View wizardPlatformStep() {
+        LinearLayout col = column();
+        LinearLayout big = row();
+        big.addView(platformCard("Telegram", "Bots for Telegram chats and channels."),
+                weightLp(132));
+        big.addView(spacer(10));
+        big.addView(platformCard("Discord", "Bots for Discord servers and channels."),
+                weightLp(132));
+        col.addView(big);
+
+        LinearLayout small = row();
+        small.setPadding(0, dp(10), 0, 0);
+        small.addView(smallOptionCard("Custom", "Custom / Other", "Any other service or task."),
+                weightLp(64));
+        small.addView(spacer(10));
+        small.addView(smallOptionCard("Import", "Import Existing", "Import a bot file or .zip."),
+                weightLp(64));
+        col.addView(small);
+
+        LinearLayout note = card();
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
+        note.setLayoutParams(lp);
+        note.addView(text("Your bot will run locally on this phone. "
+                + "You will add its token securely in the Env tab after creation.",
+                12, Ui.muted(this), false));
+        col.addView(note);
+        return col;
+    }
+
+    private View platformCard(String platform, String desc) {
+        boolean selected = platform.equals(wizPlatform);
+        LinearLayout c = column();
+        c.setGravity(Gravity.CENTER);
+        c.setPadding(dp(12), dp(14), dp(12), dp(12));
+        c.setBackground(Ui.selectableCardBg(this, selected));
+        c.addView(new Ui.PlatformIconView(this, platform),
+                new LinearLayout.LayoutParams(dp(54), dp(54)));
+        TextView name = text(platform + (selected ? "  ✓" : ""), 15, Ui.text(this), true);
+        name.setGravity(Gravity.CENTER);
+        name.setPadding(0, dp(8), 0, 0);
+        c.addView(name);
+        TextView d = text(desc, 11, Ui.muted(this), false);
+        d.setGravity(Gravity.CENTER);
+        d.setPadding(0, dp(3), 0, 0);
+        c.addView(d);
+        c.setOnClickListener(v -> {
+            wizPlatform = platform;
+            wizardStep = 2;
+            showOverlay("create");
+        });
+        return c;
+    }
+
+    private View smallOptionCard(String icon, String title, String desc) {
+        boolean selected = icon.equals(wizPlatform);
+        LinearLayout c = row();
+        c.setGravity(Gravity.CENTER_VERTICAL);
+        c.setPadding(dp(10), dp(8), dp(10), dp(8));
+        c.setBackground(Ui.selectableCardBg(this, selected));
+        c.addView(new Ui.PlatformIconView(this, icon),
+                new LinearLayout.LayoutParams(dp(34), dp(34)));
+        LinearLayout mid = column();
+        mid.setPadding(dp(8), 0, 0, 0);
+        TextView name = text(title + (selected ? "  ✓" : ""), 13, Ui.text(this), true);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        mid.addView(name);
+        TextView d = text(desc, 11, Ui.muted(this), false);
+        d.setSingleLine(true);
+        d.setEllipsize(TextUtils.TruncateAt.END);
+        mid.addView(d);
+        c.addView(mid, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        c.setOnClickListener(v -> {
+            if ("Import".equals(icon)) { importBot(); return; }
+            wizPlatform = icon;
+            wizardStep = 2;
+            showOverlay("create");
+        });
+        return c;
+    }
+
+    private View wizardLanguageStep() {
+        LinearLayout col = column();
+        LinearLayout container = card();
+        container.addView(text("LANGUAGE", 11, Ui.accent(), true));
+        String[][] langs = {
+                {"python", "Python", "Recommended. Runs locally with pip packages.", "Ready"},
+                {"node", "JavaScript", "Node.js 18 with npm packages.", "Ready"},
+                {"typescript", "TypeScript", "Typed JavaScript, transpiled on this phone.", "Ready"},
+                {"java", "Java", "Dex jar bots with Maven libraries.", "Ready"},
+                {"php", "PHP", "Files are saved. Runtime module is coming.", "Coming"},
+                {"go", "Go", "Files are saved. Runtime module is coming.", "Coming"}};
+        for (String[] lang : langs) {
+            container.addView(languageRow(lang[0], lang[1], lang[2], lang[3]));
+        }
+        col.addView(container);
+        LinearLayout nav = row();
+        nav.setPadding(0, dp(12), 0, 0);
+        nav.addView(ghostBtn("Back", v -> { wizardStep = 1; showOverlay("create"); }),
+                weightLp());
+        nav.addView(spacer(8));
+        nav.addView(primaryBtn("Continue", v -> { wizardStep = 3; showOverlay("create"); }),
+                weightLp());
+        col.addView(nav);
+        return col;
+    }
+
+    private View languageRow(String language, String name, String desc, String status) {
+        boolean selected = language.equals(wizLanguage);
+        LinearLayout r = row();
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(dp(10), dp(8), dp(10), dp(8));
+        r.setBackground(Ui.selectableCardBg(this, selected));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(60));
+        lp.topMargin = dp(8);
+        r.setLayoutParams(lp);
+        r.addView(new Ui.LanguageIconView(this, language),
+                new LinearLayout.LayoutParams(dp(38), dp(38)));
+        LinearLayout mid = column();
+        mid.setPadding(dp(10), 0, dp(6), 0);
+        TextView title = text(name + (selected ? "  ✓" : ""), 14, Ui.text(this), true);
+        title.setSingleLine(true);
+        mid.addView(title);
+        TextView d = text(desc, 11, Ui.muted(this), false);
+        d.setSingleLine(true);
+        d.setEllipsize(TextUtils.TruncateAt.END);
+        mid.addView(d);
+        r.addView(mid, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView pill = text(status, 10,
+                "Ready".equals(status) ? Ui.onAccent() : Ui.muted(this), true);
+        pill.setPadding(dp(8), dp(4), dp(8), dp(4));
+        pill.setBackground(Ui.round(this,
+                "Ready".equals(status) ? Ui.accent() : Ui.border(this), 12));
+        r.addView(pill);
+        r.setOnClickListener(v -> { wizLanguage = language; showOverlay("create"); });
+        return r;
+    }
+
+    private String languageLabelFor(String language) {
+        if ("node".equals(language)) return "JavaScript";
+        if ("typescript".equals(language)) return "TypeScript";
+        if ("java".equals(language)) return "Java";
+        if ("php".equals(language)) return "PHP";
+        if ("go".equals(language)) return "Go";
+        return "Python";
+    }
+
+    private String templateDescription() {
+        String key = wizPlatform + "/" + wizLanguage;
+        switch (key) {
+            case "Telegram/python": return "Telegram template using python-telegram-bot with polling. Set BOT_TOKEN in the Env tab.";
+            case "Telegram/node": return "Telegram template using Telegraf. Install telegraf in the Pkgs tab, then set BOT_TOKEN in the Env tab.";
+            case "Telegram/typescript": return "Telegram TypeScript template using Telegraf. Install telegraf in the Pkgs tab, then set BOT_TOKEN in the Env tab.";
+            case "Discord/python": return "Discord template using discord.py. Install discord.py in the Pkgs tab, then set BOT_TOKEN in the Env tab.";
+            case "Discord/node": return "Discord template using discord.js. Install discord.js in the Pkgs tab, then set BOT_TOKEN in the Env tab.";
+            case "Discord/typescript": return "Discord TypeScript template using discord.js. Install discord.js in the Pkgs tab, then set BOT_TOKEN in the Env tab.";
+            default:
+                if ("java".equals(wizLanguage)) return "Java bot. Import a dex jar (bot.jar with classes.dex) to run it, and set BOT_TOKEN in the Env tab.";
+                if ("php".equals(wizLanguage) || "go".equals(wizLanguage))
+                    return languageLabelFor(wizLanguage) + " files will be saved now. The runtime module is coming, and BOT_TOKEN can be set in the Env tab.";
+                return "Custom echo template with local storage. Set BOT_TOKEN in the Env tab if your service requires one.";
+        }
+    }
+
+    private View wizardConfirmStep() {
+        LinearLayout col = column();
+        LinearLayout summary = card();
+        summary.addView(text("TEMPLATE", 11, Ui.accent(), true));
+        LinearLayout r = row();
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, dp(10), 0, 0);
+        r.addView(new Ui.PlatformIconView(this, wizPlatform),
+                new LinearLayout.LayoutParams(dp(42), dp(42)));
+        r.addView(spacer(8));
+        r.addView(new Ui.LanguageIconView(this, wizLanguage),
+                new LinearLayout.LayoutParams(dp(38), dp(38)));
+        LinearLayout mid = column();
+        mid.setPadding(dp(10), 0, 0, 0);
+        mid.addView(text(wizPlatform + "  ·  " + languageLabelFor(wizLanguage),
+                14, Ui.text(this), true));
+        mid.addView(text(BotStore.mainFileName(wizLanguage) + "  ·  BOT_TOKEN in Env tab",
+                11, Ui.muted(this), false));
+        r.addView(mid, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        summary.addView(r);
+        summary.addView(pad(text(templateDescription(), 12, Ui.muted(this), false),
+                0, 10, 0, 0));
+        col.addView(summary);
+
+        LinearLayout nameCard = card();
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nlp.topMargin = dp(12);
+        nameCard.setLayoutParams(nlp);
+        nameCard.addView(text("BOT NAME", 11, Ui.accent(), true));
+        EditText input = editorBox();
+        String defName = "Telegram".equals(wizPlatform) ? "Telegram Bot"
+                : "Discord".equals(wizPlatform) ? "Discord Bot" : "My Bot";
+        input.setText(wizName.isEmpty() ? defName : wizName);
+        input.setSingleLine(true);
+        input.setSelectAllOnFocus(true);
+        input.setGravity(Gravity.CENTER_VERTICAL);
+        input.setTypeface(Typeface.DEFAULT);
+        input.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        ilp.topMargin = dp(8);
+        nameCard.addView(input, ilp);
+        col.addView(nameCard);
+
+        LinearLayout nav = row();
+        nav.setPadding(0, dp(12), 0, 0);
+        nav.addView(ghostBtn("Back", v -> {
+            wizName = input.getText().toString();
+            wizardStep = 2;
+            showOverlay("create");
+        }), weightLp());
+        nav.addView(spacer(8));
+        nav.addView(primaryBtn("Create Bot", v -> {
+            try {
+                String name = input.getText().toString().trim();
+                if (name.isEmpty()) name = defName;
+                String template = BotStore.templateFor(wizPlatform, wizLanguage);
+                String code = "java".equals(wizLanguage) ? ""
+                        : BotStore.templateCode(template);
+                BotStore.Bot bot = BotStore.create(this, name, wizPlatform,
+                        template, wizLanguage, code);
+                if ("java".equals(wizLanguage)) {
+                    BotStore.writeText(new File(bot.dir, "README.txt"),
+                            BotStore.templateCode(template));
+                }
+                LogStore.add(bot.id, "OK", "Bot created: " + wizPlatform
+                        + " / " + languageLabelFor(wizLanguage));
+                ActivityLog.record(this, "bot_created", bot.id,
+                        bot.name + " (" + wizPlatform + "/" + wizLanguage + ")");
+                BackupManager.scheduleAutoBackup(this);
+                overlay = null;
+                detailTab = 0;
+                openDetail(bot.id);
+            } catch (Exception e) {
+                toast("Create failed: " + e.getMessage());
+            }
+        }), weightLp());
+        col.addView(nav);
+        return col;
     }
 
     private void importBot() {
@@ -570,10 +835,10 @@ public class MainActivity extends Activity {
         head.addView(spacer(10));
         boolean running = BotEngine.isRunning(b.id);
         head.addView(new Ui.BotAvatarView(this, b.platform, running),
-                new LinearLayout.LayoutParams(dp(46), dp(46)));
+                new LinearLayout.LayoutParams(dp(40), dp(40)));
         LinearLayout mid = column();
         mid.setPadding(dp(10), 0, 0, 0);
-        mid.addView(text(b.name, 18, Ui.text(this), true));
+        mid.addView(text(b.name, 16, Ui.text(this), true));
         mid.addView(text(b.platform + " · " + b.languageLabel() + " · " + (running ? "RUNNING " + BotEngine.uptimeText(b.id) : "STOPPED"),
                 13, running ? Ui.accent() : Ui.muted(this), false));
         head.addView(mid, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
@@ -604,7 +869,7 @@ public class MainActivity extends Activity {
             final int t = i;
             Button btn = chipBtn(tabs[t], detailTab == t,
                     v -> { detailTab = t; openDetail(b.id); });
-            tabRow.addView(btn, weightLp(40));
+            tabRow.addView(btn, weightLp(36));
             if (i < tabs.length - 1) tabRow.addView(spacer(6));
         }
         col.addView(tabRow);
@@ -656,7 +921,7 @@ public class MainActivity extends Activity {
         }), weightLp());
         col.addView(schedRow);
 
-        col.addView(pad(text("Recent Logs", 16, Ui.text(this), true), 0, 16, 0, 8));
+        col.addView(pad(text("Recent Logs", 15, Ui.text(this), true), 0, 16, 0, 8));
         col.addView(logBox(LogStore.snapshot(b.id), 8));
 
         LinearLayout actions = row();
@@ -796,7 +1061,7 @@ public class MainActivity extends Activity {
                 col.addView(chipRow);
             }
             final String pkg = quick[i];
-            chipRow.addView(chipBtn(pkg, false, v -> runPipInstall(b, pkg, status)), weightLp(40));
+            chipRow.addView(chipBtn(pkg, false, v -> runPipInstall(b, pkg, status)), weightLp(36));
             if (i % 3 < 2) chipRow.addView(spacer(6));
         }
 
@@ -806,7 +1071,7 @@ public class MainActivity extends Activity {
         EditText input = editorBox();
         input.setHint("package, name==1.2.3, name>=1.0");
         input.setSingleLine(true);
-        inputRow.addView(input, new LinearLayout.LayoutParams(0, dp(48), 1));
+        inputRow.addView(input, new LinearLayout.LayoutParams(0, dp(44), 1));
         inputRow.addView(spacer(8));
         inputRow.addView(primaryBtn("Install", v -> {
             String spec = input.getText().toString().trim();
@@ -933,7 +1198,7 @@ public class MainActivity extends Activity {
                 col.addView(chipRow);
             }
             final String pkg = NpmInstaller.QUICK[i];
-            chipRow.addView(chipBtn(pkg, false, v -> runNpmInstall(b, pkg, status)), weightLp(40));
+            chipRow.addView(chipBtn(pkg, false, v -> runNpmInstall(b, pkg, status)), weightLp(36));
             if (i % 3 < 2) chipRow.addView(spacer(6));
         }
         fillChipRow(chipRow, NpmInstaller.QUICK.length);
@@ -942,7 +1207,7 @@ public class MainActivity extends Activity {
         EditText input = editorBox();
         input.setHint("package, name@1.2.3, name@^4.0.0");
         input.setSingleLine(true);
-        inputRow.addView(input, new LinearLayout.LayoutParams(0, dp(48), 1));
+        inputRow.addView(input, new LinearLayout.LayoutParams(0, dp(44), 1));
         inputRow.addView(spacer(8));
         inputRow.addView(primaryBtn("Install", v -> {
             String spec = input.getText().toString().trim();
@@ -1033,7 +1298,7 @@ public class MainActivity extends Activity {
         EditText input = editorBox();
         input.setHint("group:artifact:version");
         input.setSingleLine(true);
-        inputRow.addView(input, new LinearLayout.LayoutParams(0, dp(48), 1));
+        inputRow.addView(input, new LinearLayout.LayoutParams(0, dp(44), 1));
         inputRow.addView(spacer(8));
         inputRow.addView(primaryBtn("Install", v -> {
             String spec = input.getText().toString().trim();
@@ -1143,7 +1408,7 @@ public class MainActivity extends Activity {
     private View logsScreen() {
         LinearLayout col = column();
         col.setPadding(dp(16), dp(8), dp(16), dp(16));
-        col.addView(text("Live Logs", 22, Ui.text(this), true));
+        col.addView(text("Live Logs", 19, Ui.text(this), true));
 
         LinearLayout filters = row();
         filters.addView(chipBtn("All Bots", logsBotFilter == null,
@@ -1182,7 +1447,7 @@ public class MainActivity extends Activity {
             @Override public void afterTextChanged(Editable s) {}
         });
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
         slp.topMargin = dp(10);
         col.addView(search, slp);
 
@@ -1191,22 +1456,22 @@ public class MainActivity extends Activity {
         toggles.addView(chipBtn(logsAutoScroll ? "\u25cf Auto" : "\u25cb Auto", logsAutoScroll, v -> {
             logsAutoScroll = !logsAutoScroll;
             showTab(TAB_LOGS);
-        }), weightLp(40));
+        }), weightLp(36));
         toggles.addView(spacer(6));
         toggles.addView(chipBtn(logsPaused ? "Resume" : "Pause", false, v -> {
             logsPaused = !logsPaused;
             showTab(TAB_LOGS);
-        }), weightLp(40));
+        }), weightLp(36));
         toggles.addView(spacer(6));
-        toggles.addView(chipBtn("Copy", false, v -> copyText(logsPlainText())), weightLp(40));
+        toggles.addView(chipBtn("Copy", false, v -> copyText(logsPlainText())), weightLp(36));
         toggles.addView(spacer(6));
         toggles.addView(chipBtn("Share", false,
-                v -> shareText("LeafHost logs", logsPlainText())), weightLp(40));
+                v -> shareText("LeafHost logs", logsPlainText())), weightLp(36));
         toggles.addView(spacer(6));
         toggles.addView(chipBtn("Clear", false, v -> {
             LogStore.clear(logsBotFilter);
             renderLogs(true);
-        }), weightLp(40));
+        }), weightLp(36));
         col.addView(toggles);
 
         logsScroll = new ScrollView(this);
@@ -1294,7 +1559,7 @@ public class MainActivity extends Activity {
 
     private View databaseScreen() {
         LinearLayout col = column();
-        col.addView(text("Database", 22, Ui.text(this), true));
+        col.addView(text("Database", 19, Ui.text(this), true));
         col.addView(pad(text("Each bot has its own local SQLite database (data.db) on this phone.",
                 13, Ui.muted(this), false), 0, 6, 0, 12));
 
@@ -1359,7 +1624,7 @@ public class MainActivity extends Activity {
         }
         col.addView(tables);
 
-        col.addView(pad(text("Query Console (read-only SELECT)", 16, Ui.text(this), true), 0, 18, 0, 8));
+        col.addView(pad(text("Query Console (read-only SELECT)", 15, Ui.text(this), true), 0, 18, 0, 8));
         EditText query = editorBox();
         query.setText("SELECT * FROM leafhost_meta LIMIT 20;");
         col.addView(query, new LinearLayout.LayoutParams(
@@ -1429,11 +1694,90 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ------------------------------------------------------------------ 24/7
+
+    private void requestBatteryUnrestricted() {
+        try {
+            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            try { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
+            catch (Exception ignored) { toast("Open Settings > Battery manually"); }
+        }
+        ActivityLog.record(this, "permission_battery_requested", "", "");
+    }
+
+    private View batterySetupCard() {
+        LinearLayout c = card();
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
+        c.setLayoutParams(lp);
+        c.addView(text("24/7 SETUP NEEDED", 12, 0xFFFBBF24, true));
+        c.addView(pad(text("Allow unrestricted battery so Android does not stop "
+                + "your bots in the background.", 13, Ui.text(this), false), 0, 6, 0, 0));
+        LinearLayout r = row();
+        r.setPadding(0, dp(10), 0, 0);
+        r.addView(primaryBtn("Allow Unrestricted Battery",
+                v -> requestBatteryUnrestricted()), weightLp());
+        c.addView(r);
+        return c;
+    }
+
+    private View statusRow(String label, String value, boolean ok) {
+        LinearLayout r = row();
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, dp(6), 0, dp(6));
+        r.addView(text(label, 13, Ui.text(this), false),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        r.addView(text(value, 12, ok ? Ui.accent() : 0xFFFBBF24, true));
+        return r;
+    }
+
+    private View keepAliveCard() {
+        LinearLayout c = card();
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
+        c.setLayoutParams(lp);
+        c.addView(text("24/7 RUNNING", 12, Ui.accent(), true));
+        int desired = BotEngine.desiredRunning(this).size();
+        int running = BotEngine.runningCount();
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        boolean battery = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+        boolean boot = Ui.prefs(this).getBoolean("auto_start_boot", true);
+        boolean awake = Ui.prefs(this).getBoolean("keep_awake", true);
+        long last = Ui.prefs(this).getLong("last_watchdog", 0);
+        c.addView(statusRow("Foreground service",
+                desired > 0 ? "ON · " + running + " running" : "Ready", true));
+        c.addView(statusRow("Battery unrestricted",
+                battery ? "Granted" : "Needed", battery));
+        c.addView(statusRow("Auto-start on boot / update", boot ? "On" : "Off", boot));
+        c.addView(statusRow("Keep awake while running", awake ? "On" : "Off", awake));
+        c.addView(statusRow("Last watchdog check",
+                last == 0 ? "Not yet" : new java.text.SimpleDateFormat(
+                        "MMM d, h:mm a", Locale.US).format(new java.util.Date(last)), true));
+        c.addView(pad(text("Closing or swiping LeafHost away does not stop your "
+                + "bots. Bots stop only when you stop them, use Force Stop, the "
+                + "phone is off or out of battery, or there is no internet. "
+                + "On Samsung phones, also add LeafHost under Settings > Battery "
+                + "> Background usage limits > Never sleeping apps.",
+                12, Ui.muted(this), false), 0, 8, 0, 0));
+        if (!battery) {
+            LinearLayout r = row();
+            r.setPadding(0, dp(10), 0, 0);
+            r.addView(primaryBtn("Allow Unrestricted Battery",
+                    v -> requestBatteryUnrestricted()), weightLp());
+            c.addView(r);
+        }
+        return c;
+    }
+
     // ------------------------------------------------------------------ settings
 
     private View settingsScreen() {
         LinearLayout col = column();
-        col.addView(text("Settings", 22, Ui.text(this), true));
+        col.addView(text("Settings", 19, Ui.text(this), true));
 
         LinearLayout card = card();
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
@@ -1444,11 +1788,14 @@ public class MainActivity extends Activity {
                 v -> recreate()));
         card.addView(settingSwitch("Auto-restart crashed bots", "Backoff restart, max 5 tries",
                 "auto_restart", true, null));
-        card.addView(settingSwitch("Keep awake while running", "Wake lock, uses more battery",
-                "keep_awake", false, null));
-        card.addView(settingSwitch("Auto-start after reboot", "Restart bots that were running",
-                "auto_start_boot", false, null));
+        card.addView(settingSwitch("Keep awake while running",
+                "Wake + Wi-Fi lock while bots run; uses more battery",
+                "keep_awake", true, null));
+        card.addView(settingSwitch("Auto-start after reboot",
+                "Resume running bots after reboot or app update",
+                "auto_start_boot", true, null));
         col.addView(card);
+        col.addView(keepAliveCard());
 
         LinearLayout actions = column();
         actions.setPadding(0, dp(14), 0, 0);
@@ -1496,16 +1843,15 @@ public class MainActivity extends Activity {
         alp.topMargin = dp(16);
         about.setLayoutParams(alp);
         about.addView(text("ABOUT", 12, Ui.accent(), true));
-        about.addView(pad(text("LeafHost V0.3.3", 17, Ui.text(this), true), 0, 6, 0, 0));
+        about.addView(pad(text("LeafHost V0.3.5", 15, Ui.text(this), true), 0, 6, 0, 0));
         about.addView(text("Local bot hosting on your phone.\nPowered by J4K iTeach, Inc.",
                 13, Ui.muted(this), false));
         about.addView(pad(text("Runtimes: Python 3.13 with pip, Node.js 18 + TypeScript "
                 + "with npm, Java dex jars with Maven libs; PHP/Go runtime modules are "
-                + "coming. Local SQLite, live logs, no login - your LeafHost ID below is "
-                + "your identity. Activity metadata is logged on-device and, when the "
-                + "private relay is connected, reviewable by the Owner/Moderators "
-                + "in a separate private LeafHost Admin app (not part of this app) "
-                + "under the Privacy Policy you accepted. Env secrets are never uploaded.",
+                + "coming. Local SQLite, live logs, and no login: your LeafHost ID below "
+                + "is your identity. For platform safety, basic activity information may "
+                + "be reviewed by LeafHost moderators, as described in the Privacy "
+                + "Policy. Your bot tokens and private secrets are never uploaded.",
                 13, Ui.muted(this), false), 0, 8, 0, 0));
         col.addView(about);
 
@@ -1556,9 +1902,9 @@ public class MainActivity extends Activity {
         LinearLayout c = card();
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(16);
+        lp.topMargin = dp(12);
         c.setLayoutParams(lp);
-        c.addView(text(title, 12, Ui.accent(), true));
+        c.addView(text(title, 11, Ui.accent(), true));
         return c;
     }
 
@@ -1668,6 +2014,7 @@ public class MainActivity extends Activity {
         content.removeAllViews();
         View screen;
         switch (name) {
+            case "create": screen = wizardScreen(); break;
             case "permissions": screen = permissionsScreen(); break;
             case "activity": screen = activityScreen(); break;
             default: screen = settingsScreen(); break;
@@ -1680,25 +2027,25 @@ public class MainActivity extends Activity {
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.addView(ghostBtn("‹ Back", v -> { overlay = null; showTab(TAB_SETTINGS); }));
         head.addView(spacer(10));
-        head.addView(text(title, 20, Ui.text(this), true));
+        head.addView(text(title, 17, Ui.text(this), true));
         return head;
     }
 
     private View bannedScreen() {
         LinearLayout col = column();
         col.addView(text(Identity.isPermanentBan(this) ? "Permanently Banned" : "Suspended",
-                24, 0xFFF87171, true));
+                21, 0xFFF87171, true));
         String reason = Identity.banReason(this);
         col.addView(pad(text("Your LeafHost ID " + Identity.leafHostId(this)
                 + " was " + (Identity.isPermanentBan(this)
-                    ? "permanently banned from the LeafHost platform for breaking the rules."
+                    ? "permanently removed from the LeafHost platform for a violation of the rules."
                     : Identity.banUntil(this) > 0
                         ? "suspended until " + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",
                             Locale.US).format(new java.util.Date(Identity.banUntil(this))) + "."
-                        : "suspended until the Owner/Moderators lift the suspension.")
+                        : "suspended until the suspension is lifted by the LeafHost moderators.")
                 + (reason.isEmpty() ? "" : "\n\nReason: " + reason)
                 + "\n\nBots are stopped and cannot start or be created. "
-                + "Appeal: contact J4K iTeach support with your LeafHost ID and explain. "
+                + "Appeal: please contact J4K iTeach support with your LeafHost ID. "
                 + "Creating a new identity to evade a ban is also a violation.",
                 14, Ui.text(this), false), 0, 12, 0, 0));
         LinearLayout r = row();
@@ -1749,7 +2096,7 @@ public class MainActivity extends Activity {
                     | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             startActivityForResult(i, REQ_BACKUP_TREE);
         }));
-        boolean boot = Ui.prefs(this).getBoolean("auto_start_boot", false);
+        boolean boot = Ui.prefs(this).getBoolean("auto_start_boot", true);
         col.addView(permRow("Auto-start after reboot", boot ? "On" : "Off (Settings toggle)",
                 boot, v -> {
             Ui.prefs(this).edit().putBoolean("auto_start_boot", !boot).apply();
@@ -1794,12 +2141,11 @@ public class MainActivity extends Activity {
     private View activityScreen() {
         LinearLayout col = column();
         col.addView(overlayHead("My Activity"));
-        col.addView(pad(text("Metadata only: bot created/started/stopped/crashed, packages "
-                + "installed, files imported/exported, permission changes. Never tokens, "
-                + "secrets, private chats or code. When the relay is connected, the "
-                + "Owner/Moderators can review this same metadata in a separate "
-                + "private LeafHost Admin app; bot files only on report/violation, "
-                + "env secrets never.", 13, Ui.muted(this), false), 0, 8, 0, 4));
+        col.addView(pad(text("This log records basic activity only, such as bots "
+                + "created, started, or stopped, packages installed, and files imported "
+                + "or exported. It never includes tokens, secrets, or private chats. "
+                + "For platform safety, this information may be reviewed by LeafHost "
+                + "moderators, as described in the Privacy Policy.", 12, Ui.muted(this), false), 0, 8, 0, 4));
         LinearLayout actions = row();
         actions.addView(ghostBtn("Export Activity", v ->
                 shareText("LeafHost activity", ActivityLog.exportText(this))), weightLp());
@@ -1830,10 +2176,10 @@ public class MainActivity extends Activity {
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(10000);
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
-                conn.setRequestProperty("User-Agent", "LeafHost/0.3.1");
+                conn.setRequestProperty("User-Agent", "LeafHost/0.3.5");
                 int code = conn.getResponseCode();
                 if (code == 404) {
-                    runOnUiThread(() -> toast("No public release yet. You are on V0.3.1."));
+                    runOnUiThread(() -> toast("No public release yet. You are on V0.3.5."));
                     return;
                 }
                 BufferedReader br = new BufferedReader(
@@ -1848,7 +2194,7 @@ public class MainActivity extends Activity {
                         "https://github.com/J4K-iTeach/LeafHost/releases");
                 runOnUiThread(() -> new AlertDialog.Builder(this)
                         .setTitle("LeafHost Update")
-                        .setMessage("Latest release: " + tag + "\nInstalled: V0.3.1")
+                        .setMessage("Latest release: " + tag + "\nInstalled: V0.3.5")
                         .setPositiveButton("Open release", (d, w) ->
                                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(html))))
                         .setNegativeButton("Later", null)
@@ -1869,15 +2215,15 @@ public class MainActivity extends Activity {
             return;
         }
         LinearLayout view = column();
-        view.setPadding(dp(20), dp(8), dp(20), 0);
-        view.addView(text(WELCOME_TEXT, 14, Ui.text(this), false));
+        view.setPadding(dp(18), dp(6), dp(18), 0);
+        view.addView(text(WELCOME_TEXT, 13, Ui.text(this), false));
         LinearLayout links = row();
         links.setPadding(0, dp(14), 0, 0);
         links.addView(chipBtn("View Terms", false,
-                v -> showTextDialog("Terms of Use", TERMS_TEXT)), weightLp(40));
+                v -> showTextDialog("Terms of Use", TERMS_TEXT)), weightLp(36));
         links.addView(spacer(8));
         links.addView(chipBtn("View Privacy", false,
-                v -> showTextDialog("Privacy Policy", PRIVACY_TEXT)), weightLp(40));
+                v -> showTextDialog("Privacy Policy", PRIVACY_TEXT)), weightLp(36));
         view.addView(links);
         new AlertDialog.Builder(this)
                 .setTitle("Welcome to LeafHost")
@@ -1907,8 +2253,8 @@ public class MainActivity extends Activity {
     private void showTextDialog(String title, String body) {
         TextView tv = new TextView(this);
         tv.setText(body);
-        tv.setTextSize(14);
-        tv.setPadding(dp(20), dp(16), dp(20), dp(16));
+        tv.setTextSize(13);
+        tv.setPadding(dp(18), dp(14), dp(18), dp(14));
         ScrollView sv = new ScrollView(this);
         sv.addView(tv);
         new AlertDialog.Builder(this).setTitle(title).setView(sv)
@@ -1916,30 +2262,37 @@ public class MainActivity extends Activity {
     }
 
     private static final String ACCEPTABLE_TEXT =
-            "LeafHost runs your bots locally on your phone. You are responsible for your bots. By accepting you agree to the Terms of Use and Privacy Policy.\n\n"
-            + "Not allowed: illegal services or content; scams, phishing, stolen accounts or tokens; spam or mass unsolicited messages; malware or code that harms people or devices; copyright abuse; evading a ban with a new identity.\n\n"
-            + "Platform safety: LeafHost uses a LeafHost ID instead of a login. To keep the platform safe and fair for everyone, basic activity information is recorded as described in the Privacy Policy, and reported content may be reviewed by our support team. Your bot tokens and private secrets always stay on your phone and are never uploaded.\n\n"
-            + "Accounts that break these rules may receive a warning, a temporary suspension, or permanent removal from the platform. If you believe a decision was made in error, you may contact support to appeal.\n\n"
+            "LeafHost runs your bots locally on your phone. You are responsible for the bots you create and run. By using LeafHost, you agree to the Terms of Use and Privacy Policy.\n\n"
+            + "The following are not allowed:\n"
+            + "- Illegal services, content, or activity\n"
+            + "- Scams, phishing, or stolen accounts or tokens\n"
+            + "- Spam or mass unsolicited messages\n"
+            + "- Malware, or code that harms people, devices, or services\n"
+            + "- Harassment, threats, or abuse of other people\n"
+            + "- Copyright abuse or infringement\n"
+            + "- Evading a suspension or ban with a new identity\n\n"
+            + "For platform safety, content and activity may be reviewed by LeafHost moderators. Your bot tokens and private secrets always stay on your phone and are never uploaded.\n\n"
+            + "Violations may result in a warning, a temporary suspension, or a permanent ban from the platform. If you believe a decision was made in error, you may contact J4K iTeach support to appeal.\n\n"
             + "Keep bot tokens secret. Never share them in code, logs, or screenshots.\n\n";
 
     private static final String PRIVACY_TEXT =
-            "LeafHost Privacy Policy (V0.3.3)\n\n"
-            + "No login. Your identity is a random LeafHost ID generated on this device. Losing the device, clearing app data, or factory reset loses the identity unless you restore a backup containing it.\n\n"
-            + "What stays on your phone: bot code, env secrets/tokens, local databases, logs, installed packages. Env secrets are never uploaded, never shown to the Owner/Moderators, and are excluded from backups unless you explicitly enable that toggle.\n\n"
-            + "Activity metadata: LeafHost logs metadata events on-device (bot created/started/stopped/crashed, package installed, file imported/exported, permission/backup/ban changes, timestamps, LeafHost ID, bot name/language/running state). When the private relay is connected, this metadata and your bot list (name, language, running state) are sent to the relay so the Owner and Moderators, using a separate private LeafHost Admin app, can review platform activity and enforce the rules. You can view and export your activity log in Settings.\n\n"
-            + "Bot file review: only on a user report or suspected rule violation, bot files (code, package manifests, logs) may be uploaded to the relay and reviewed by the Owner/Moderators in the separate private LeafHost Admin app. Uploads always exclude env/secrets, installed packages (.leafhost-packages, node_modules), databases and binaries, and are size-capped. This is disclosed moderation, so LeafHost is NOT end-to-end private from platform moderation: relay traffic is encrypted in transit (TLS) and at rest on the relay, but the authorized Owner/Moderators can review the metadata and reported files above. We do not claim otherwise.\n\n"
-            + "Never collected: bot tokens, passwords, private chats, contacts, location, or secret code silently. Network traffic goes where your bots send it (Telegram/Discord APIs you configure), package registries when you install packages (PyPI, npm, Maven Central), and the optional GitHub update check.\n\n"
-            + "Backup: if you choose a backup folder, leafhost-backup.zip is written there and survives uninstall. Factory reset or deleting that folder destroys it. Retention: on-device activity is capped and clearable; relay metadata is kept while needed for safety/audit, then deleted. Children: LeafHost is not for children under 13 (or your local minimum age).\n\n"
+            "LeafHost Privacy Policy (V0.3.5)\n\n"
+            + "No login is required. Your identity is a random LeafHost ID generated on this device. Losing the device, clearing app data, or performing a factory reset removes the identity unless you restore a backup containing it.\n\n"
+            + "What stays on your phone: your bot code, environment secrets and tokens, local databases, logs, and installed packages. Environment secrets are never uploaded and are excluded from backups unless you explicitly enable that option.\n\n"
+            + "Activity information: LeafHost records basic activity on this device, such as bots created, started, stopped, or crashed, packages installed, files imported or exported, and permission or backup changes, together with timestamps, your LeafHost ID, and bot name, language, and running state. When the LeafHost safety service is connected, this information may be sent to that service so that LeafHost moderators can review platform activity and enforce the rules. You may view and export your activity log in Settings.\n\n"
+            + "Bot file review: only following a user report or a suspected rule violation, bot files such as code, package manifests, and logs may be uploaded and reviewed by LeafHost moderators. Uploads always exclude environment secrets, installed packages, databases, and binaries, and are size-capped. Data is encrypted in transit and at rest; however, LeafHost is not end-to-end private from platform moderation, as authorized moderators may review the information described above.\n\n"
+            + "Never collected: bot tokens, passwords, private chats, contacts, or location. Network traffic goes to the services your bots use, to package registries when you install packages, and to the optional update check.\n\n"
+            + "Backup: if you choose a backup folder, your backup file is written there and survives uninstalling the app. A factory reset or deleting that folder destroys it. On-device activity is capped and may be cleared; safety-service information is retained only while needed for safety and audit purposes. LeafHost is not intended for children under 13, or the minimum age in your country.\n\n"
             + "Powered by J4K iTeach, Inc.\n\n";
 
     private static final String TERMS_TEXT =
-            "LeafHost Terms of Use (V0.3.3)\n\n"
-            + "LeafHost is local hosting software: bots run on your phone using your CPU, RAM, storage, battery and internet. Bots stop when the phone is off, out of battery, offline, or Android stops the app. No 24/7 uptime is guaranteed.\n\n"
-            + "No login: your LeafHost ID is your identity. You are responsible for keeping your device, backup folder and bot tokens safe. A lost identity cannot be recovered by us without your backup.\n\n"
-            + "Acceptable use: no illegal services/content, scams, phishing, stolen tokens/accounts, spam, malware, copyright abuse, or ban evasion. Follow the terms of Telegram, Discord and every platform your bots use. You are responsible for your bots and code; only run code you trust, as bot code is not sandboxed beyond Android app-private storage.\n\n"
-            + "Enforcement: warnings, temporary suspension (Moderator or Owner), and permanent platform ban (Owner only), with appeal via J4K iTeach support using your LeafHost ID. Moderators cannot permanently ban or manage Moderators. Owner/Moderator actions, taken in a separate private LeafHost Admin app that is not part of this app, are audit-logged.\n\n"
-            + "Moderation and encryption: as disclosed in the Privacy Policy, activity metadata and reported bot files can be reviewed by the Owner/Moderators; env secrets never leave your phone. Relay data is encrypted in transit and at rest, but LeafHost is not end-to-end private from platform moderation.\n\n"
-            + "Backups survive uninstall only in your chosen folder; factory reset wipes them. LeafHost is provided as-is without warranty; liability is limited to the maximum extent allowed by law. Updates may change features and these terms; material changes will be disclosed in-app.\n\n"
+            "LeafHost Terms of Use (V0.3.5)\n\n"
+            + "LeafHost is local hosting software. Your bots run on your phone using your processor, memory, storage, battery, and internet connection. Closing or swiping the app away does not stop running bots. Bots stop when you stop them, use Force Stop, the phone is off or out of battery, or there is no internet. Continuous uptime is not guaranteed.\n\n"
+            + "No login is required. Your LeafHost ID is your identity, and you are responsible for keeping your device, backup folder, and bot tokens secure. A lost identity cannot be recovered without your backup.\n\n"
+            + "Acceptable use: illegal activity, scams, phishing, stolen tokens or accounts, spam, malware, harassment, copyright abuse, and ban evasion are prohibited. You must follow the terms of Telegram, Discord, and every other platform your bots use. You are responsible for your bots and code, and you should only run code that you trust.\n\n"
+            + "Enforcement: violations may result in a warning, a temporary suspension, or a permanent ban from the platform. For platform safety, content and activity may be reviewed by LeafHost moderators. You may appeal through J4K iTeach support using your LeafHost ID.\n\n"
+            + "Moderation and encryption: as described in the Privacy Policy, activity information and reported bot files may be reviewed by LeafHost moderators, while environment secrets never leave your phone. Data is encrypted in transit and at rest; LeafHost is not end-to-end private from platform moderation.\n\n"
+            + "Backups survive uninstalling the app only in your chosen folder; a factory reset removes them. LeafHost is provided as-is, without warranty, and liability is limited to the maximum extent permitted by law. Updates may change features and these terms, and material changes will be disclosed in the app.\n\n"
             + "Powered by J4K iTeach, Inc.\n\n";
 
     // ------------------------------------------------------------------ results
@@ -2038,7 +2391,7 @@ public class MainActivity extends Activity {
     private LinearLayout card() {
         LinearLayout l = column();
         l.setBackground(Ui.cardBg(this));
-        l.setPadding(dp(16), dp(14), dp(16), dp(14));
+        l.setPadding(dp(12), dp(11), dp(12), dp(11));
         return l;
     }
 
@@ -2048,11 +2401,11 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(10);
         c.setLayoutParams(lp);
-        c.addView(text(msg, 14, Ui.muted(this), false));
+        c.addView(text(msg, 13, Ui.muted(this), false));
         return c;
     }
 
-    /** Standard buttons: primary 48dp, ghost 48dp, chip 40dp, single line. */
+    /** Standard buttons: primary/ghost 44dp, chip 36dp, single line. */
     private Button baseBtn(String label, View.OnClickListener click, int heightDp, int textSp) {
         Button b = new Button(this);
         b.setText(label);
@@ -2074,7 +2427,7 @@ public class MainActivity extends Activity {
     }
 
     private Button primaryBtn(String label, View.OnClickListener click) {
-        Button b = baseBtn(label, click, 48, 13);
+        Button b = baseBtn(label, click, 44, 13);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setTextColor(Ui.onAccent());
         b.setBackground(Ui.round(this, Ui.accent(), 14));
@@ -2082,7 +2435,7 @@ public class MainActivity extends Activity {
     }
 
     private Button ghostBtn(String label, View.OnClickListener click) {
-        Button b = baseBtn(label, click, 48, 13);
+        Button b = baseBtn(label, click, 44, 13);
         b.setTextColor(Ui.text(this));
         android.graphics.drawable.GradientDrawable g = Ui.round(this, Ui.card(this), 14);
         g.setStroke(Math.max(1, dp(1)), Ui.border(this));
@@ -2091,7 +2444,7 @@ public class MainActivity extends Activity {
     }
 
     private Button chipBtn(String label, boolean selected, View.OnClickListener click) {
-        Button b = baseBtn(label, click, 40, 12);
+        Button b = baseBtn(label, click, 36, 12);
         if (selected) {
             b.setTypeface(Typeface.DEFAULT_BOLD);
             b.setTextColor(Ui.onAccent());
@@ -2105,7 +2458,7 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    private LinearLayout.LayoutParams weightLp() { return weightLp(48); }
+    private LinearLayout.LayoutParams weightLp() { return weightLp(44); }
 
     private LinearLayout.LayoutParams weightLp(int heightDp) {
         return new LinearLayout.LayoutParams(0, dp(heightDp), 1);
@@ -2113,7 +2466,7 @@ public class MainActivity extends Activity {
 
     private LinearLayout.LayoutParams fullLp() {
         return new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
     }
 
     private void fullWidthButtons(LinearLayout col) {
@@ -2130,7 +2483,7 @@ public class MainActivity extends Activity {
         for (int i = rem; i < 3; i++) {
             chipRow.addView(spacer(6));
             View empty = new View(this);
-            chipRow.addView(empty, weightLp(40));
+            chipRow.addView(empty, weightLp(36));
         }
     }
 

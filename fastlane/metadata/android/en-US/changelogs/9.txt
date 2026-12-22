@@ -1,0 +1,1 @@
+24/7 running: bots keep running when you close or swipe away LeafHost, and resume after reboot or app update. Persistent notification with Open and Stop all, watchdog auto-recovery, wake/Wi-Fi locks, and a 24/7 status card. Allow unrestricted battery for best results.
