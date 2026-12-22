@@ -1,15 +1,11 @@
-<p align="center">
-  <img src="docs/assets/banner.svg" alt="LeafHost banner" width="100%">
+<p align="center"><img src="docs/assets/banner.svg" alt="LeafHost banner" width="100%">
 </p>
 
 <h1 align="center">LeafHost</h1>
 
 <p align="center">
   <a href="https://github.com/J4K-iTeach/LeafHost/releases/tag/leafhost-latest"><img src="https://img.shields.io/badge/release-leafhost--latest-brightgreen" alt="GitHub release: leafhost-latest"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/Android-8%2B%20(API%2026)-green" alt="Android 8+ (API 26)">
-  <img src="https://img.shields.io/badge/ABI-arm64--v8a-lightgrey" alt="arm64-v8a only">
-  <img src="https://img.shields.io/badge/version-0.4.8%20BETA-orange" alt="Version 0.4.8 BETA">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a><img src="https://img.shields.io/badge/Android-8%2B%20(API%2026)-green" alt="Android 8+ (API 26)"><img src="https://img.shields.io/badge/ABI-arm64--v8a-lightgrey" alt="arm64-v8a only"><img src="https://img.shields.io/badge/version-0.4.8%20BETA-orange" alt="Version 0.4.8 BETA">
 </p>
 
 <p align="center"><strong>Run Telegram and Discord bots on your own phone — no cloud hosting bill, no login.</strong></p>
@@ -41,12 +37,7 @@ phone in your hand.
 
 ## Screenshots
 
-<p align="center">
-  <img src="docs/assets/screenshots/1-home.png" width="19%" alt="LeafHost Home">
-  <img src="docs/assets/screenshots/2-bots.png" width="19%" alt="LeafHost My Bots">
-  <img src="docs/assets/screenshots/3-logs.png" width="19%" alt="LeafHost Live Logs">
-  <img src="docs/assets/screenshots/4-database.png" width="19%" alt="LeafHost Database">
-  <img src="docs/assets/screenshots/5-settings.png" width="19%" alt="LeafHost Settings">
+<p align="center"><img src="docs/assets/screenshots/1-home.png" width="18%" alt="LeafHost Home"><img src="docs/assets/screenshots/2-bots.png" width="18%" alt="LeafHost My Bots"><img src="docs/assets/screenshots/3-logs.png" width="18%" alt="LeafHost Live Logs"><img src="docs/assets/screenshots/4-database.png" width="18%" alt="LeafHost Database"><img src="docs/assets/screenshots/5-settings.png" width="18%" alt="LeafHost Settings">
 </p>
 
 ## Why LeafHost?
