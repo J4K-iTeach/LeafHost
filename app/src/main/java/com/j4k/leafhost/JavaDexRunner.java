@@ -1,0 +1,127 @@
+package com.j4k.leafhost;
+
+import android.content.Context;
+
+import java.io.File;
+import java.io.OutputStream;
+import java.io.PrintStream;
+import java.lang.reflect.Method;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.zip.ZipFile;
+
+import dalvik.system.DexClassLoader;
+
+/**
+ * Java bot support: runs a .jar that contains classes.dex (Android dex,
+ * e.g. produced by d8) with an entry class exposing
+ * public static void main(String[]). Plain JVM jars cannot run on Android;
+ * LeafHost says so clearly instead of faking it. Entry class: bot.json
+ * "mainClass" if present, else "Main", else "com.example.Main".
+ * Stdout/stderr are routed to live logs by thread name.
+ */
+public final class JavaDexRunner {
+    private JavaDexRunner() {}
+    private static final Map<String, Thread> THREADS = new ConcurrentHashMap<>();
+    private static boolean stdoutInstalled;
+
+    public static synchronized void start(Context c, BotStore.Bot bot) {
+        BotEngine.init(c);
+        BotEngine.State st = BotEngine.state(bot.id);
+        if (st.running) return;
+        File jar = bot.mainFile();
+        boolean hasDex = false;
+        try (ZipFile z = new ZipFile(jar)) {
+            hasDex = z.getEntry("classes.dex") != null;
+        } catch (Exception e) {
+            LogStore.add(bot.id, "ERROR", "Cannot read bot.jar: " + e.getMessage());
+            return;
+        }
+        if (!hasDex) {
+            LogStore.add(bot.id, "ERROR",
+                    "This .jar has no classes.dex. Plain JVM jars cannot run on Android; "
+                    + "convert with d8 (Android SDK) first, then import again.");
+            st.lastError = "jar has no classes.dex";
+            return;
+        }
+        installStdoutRouting();
+        Thread t = new Thread(() -> {
+            try {
+                File opt = new File(bot.dir, ".dex-opt");
+                opt.mkdirs();
+                DexClassLoader loader = new DexClassLoader(
+                        jar.getAbsolutePath(), opt.getAbsolutePath(), null,
+                        JavaDexRunner.class.getClassLoader());
+                String[] candidates = {"Main", "com.example.Main", "bot.Main"};
+                Class<?> cls = null;
+                for (String name : candidates) {
+                    try { cls = Class.forName(name, true, loader); break; }
+                    catch (Throwable ignored) {}
+                }
+                if (cls == null) throw new ClassNotFoundException(
+                        "No entry class Main / com.example.Main / bot.Main in jar");
+                Method main = cls.getMethod("main", String[].class);
+                LogStore.add(bot.id, "OK", "Java bot running (" + cls.getName() + ")");
+                main.invoke(null, (Object) new String[0]);
+                LogStore.add(bot.id, "INFO", "Java bot finished");
+            } catch (Throwable e) {
+                Throwable cause = e.getCause() != null ? e.getCause() : e;
+                if (cause instanceof InterruptedException) {
+                    LogStore.add(bot.id, "WARN", "Java bot interrupted (stop)");
+                } else {
+                    LogStore.add(bot.id, "ERROR", "Java bot crashed: " + cause);
+                    BotEngine.state(bot.id).lastError = String.valueOf(cause);
+                }
+            } finally {
+                BotEngine.state(bot.id).running = false;
+                THREADS.remove(bot.id);
+            }
+        }, "leafhost-java-" + bot.id);
+        THREADS.put(bot.id, t);
+        st.running = true;
+        st.startedAt = System.currentTimeMillis();
+        st.lastError = "";
+        t.start();
+    }
+
+    public static void stop(BotStore.Bot bot) {
+        Thread t = THREADS.get(bot.id);
+        if (t != null) t.interrupt();
+        BotEngine.state(bot.id).running = false;
+        LogStore.add(bot.id, "WARN", "Stop requested (Java interrupt; "
+                + "code ignoring interrupts keeps its thread)");
+    }
+
+    private static synchronized void installStdoutRouting() {
+        if (stdoutInstalled) return;
+        stdoutInstalled = true;
+        PrintStream origOut = System.out;
+        PrintStream origErr = System.err;
+        System.setOut(new PrintStream(new RoutingStream(origOut, "INFO"), true));
+        System.setErr(new PrintStream(new RoutingStream(origErr, "ERROR"), true));
+    }
+
+    private static final class RoutingStream extends OutputStream {
+        private final PrintStream fallback;
+        private final String level;
+        private final StringBuilder buf = new StringBuilder();
+        RoutingStream(PrintStream fallback, String level) {
+            this.fallback = fallback;
+            this.level = level;
+        }
+        @Override public synchronized void write(int b) {
+            String name = Thread.currentThread().getName();
+            if (!name.startsWith("leafhost-java-")) { fallback.write(b); return; }
+            if (b == '\n') {
+                LogStore.add(name.substring("leafhost-java-".length()), level, buf.toString());
+                buf.setLength(0);
+            } else if (b != '\r') {
+                buf.append((char) b);
+                if (buf.length() > 2000) {
+                    LogStore.add(name.substring("leafhost-java-".length()), level, buf.toString());
+                    buf.setLength(0);
+                }
+            }
+        }
+    }
+}

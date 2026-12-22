@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.LeafHost" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0B1210</item>
+        <item name="android:statusBarColor">#0B1210</item>
+        <item name="android:navigationBarColor">#101A16</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>

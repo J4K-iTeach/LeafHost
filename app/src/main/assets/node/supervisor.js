@@ -1,0 +1,185 @@
+'use strict';
+/*
+ * LeafHost Node supervisor. Runs inside the :node process (Node can start
+ * only once per process). Loads every desired Node/TypeScript bot, routes
+ * console output per bot with AsyncLocalStorage, and talks to the main
+ * process through files (simplest reliable IPC):
+ *   <files>/node-desired.json  main -> supervisor : {bots:[botId,...]}
+ *   <files>/node-state.json    supervisor -> main : {pid,running,errors}
+ *   <files>/node-logs.log      supervisor -> main : botId\tlevel\tmessage
+ * Stop is cooperative: main removes the bot from desired + writes
+ * bots/<id>/.stop ; templates poll leafhost.shouldStop(). Force stop kills
+ * the whole :node process from the main process.
+ */
+const fs = require('fs');
+const path = require('path');
+const { AsyncLocalStorage } = require('async_hooks');
+
+const FILES = process.argv[2] || process.cwd();
+const BOTS = path.join(FILES, 'bots');
+const DESIRED = path.join(FILES, 'node-desired.json');
+const STATE = path.join(FILES, 'node-state.json');
+const LOGFILE = path.join(FILES, 'node-logs.log');
+const als = new AsyncLocalStorage();
+const running = new Map(); // botId -> {startedAt, restarts, env, dir}
+const errors = {};
+
+function clean(s) { return String(s == null ? '' : s).replace(/[\t\r\n]+/g, ' ').slice(0, 2000); }
+function log(botId, level, message) {
+  let msg = clean(message);
+  const prefixes = ['OK ', 'MSG ', 'WARN ', 'DB ', 'ERROR ', 'INFO '];
+  for (const pre of prefixes) {
+    if (msg.startsWith(pre)) { level = pre.trim(); msg = msg.slice(pre.length); break; }
+  }
+  try { fs.appendFileSync(LOGFILE, clean(botId) + '\t' + level + '\t' + msg + '\n'); } catch (e) {}
+}
+function writeState() {
+  const r = {};
+  for (const [id, st] of running) r[id] = st.startedAt;
+  try {
+    fs.writeFileSync(STATE + '.tmp', JSON.stringify({ pid: process.pid, running: r, errors }));
+    fs.renameSync(STATE + '.tmp', STATE);
+  } catch (e) {}
+}
+function readJson(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return fallback; }
+}
+function readEnv(dir) {
+  const env = {};
+  try {
+    for (const line of fs.readFileSync(path.join(dir, 'env.properties'), 'utf8').split('\n')) {
+      const t = line.trim();
+      if (!t || t.startsWith('#')) continue;
+      const eq = t.indexOf('=');
+      if (eq > 0) env[t.slice(0, eq).trim()] = t.slice(eq + 1).trim();
+    }
+  } catch (e) {}
+  return env;
+}
+
+// Per-bot console routing. Async context survives timers/promises/fetch.
+const origLog = console.log, origError = console.error, origWarn = console.warn;
+function fmt(args) {
+  return args.map(a => {
+    if (typeof a === 'string') return a;
+    try { return JSON.stringify(a); } catch (e) { return String(a); }
+  }).join(' ');
+}
+console.log = (...args) => { const s = als.getStore(); log(s ? s.botId : 'leafhost', 'INFO', fmt(args)); };
+console.info = console.log;
+console.warn = (...args) => { const s = als.getStore(); log(s ? s.botId : 'leafhost', 'WARN', fmt(args)); };
+console.error = (...args) => { const s = als.getStore(); log(s ? s.botId : 'leafhost', 'ERROR', fmt(args)); };
+
+global.leafhost = {
+  env(key, fallback) {
+    const s = als.getStore();
+    if (s && s.env[key]) return s.env[key];
+    return process.env[key] || fallback || '';
+  },
+  shouldStop() {
+    const s = als.getStore();
+    if (!s) return false;
+    return fs.existsSync(path.join(s.dir, '.stop')) || !desiredSet.has(s.botId);
+  },
+  get botDir() { const s = als.getStore(); return s ? s.dir : FILES; },
+  get botId() { const s = als.getStore(); return s ? s.botId : ''; },
+};
+
+let desiredSet = new Set();
+function entryFile(dir) {
+  if (fs.existsSync(path.join(dir, 'index.ts'))) return { file: path.join(dir, 'index.ts'), ts: true };
+  if (fs.existsSync(path.join(dir, 'index.js'))) return { file: path.join(dir, 'index.js'), ts: false };
+  const pkg = readJson(path.join(dir, 'package.json'), null);
+  if (pkg && pkg.main) {
+    const f = path.join(dir, pkg.main);
+    if (fs.existsSync(f)) return { file: f, ts: f.endsWith('.ts') };
+  }
+  return null;
+}
+function compileTs(dir, file) {
+  const sucrase = require(path.join(__dirname, 'sucrase'));
+  const src = fs.readFileSync(file, 'utf8');
+  const out = sucrase.transform(src, { transforms: ['typescript', 'imports'] }).code;
+  const buildDir = path.join(dir, '.leafhost-build');
+  fs.mkdirSync(buildDir, { recursive: true });
+  const outFile = path.join(buildDir, 'index.js');
+  fs.writeFileSync(outFile, out);
+  return outFile;
+}
+function startBot(botId) {
+  if (running.has(botId)) return;
+  const dir = path.join(BOTS, botId);
+  const entry = entryFile(dir);
+  if (!entry) { log(botId, 'ERROR', 'No index.js / index.ts found'); errors[botId] = 'no entry file'; writeState(); return; }
+  try { fs.unlinkSync(path.join(dir, '.stop')); } catch (e) {}
+  const env = readEnv(dir);
+  const prev = running.get(botId);
+  running.set(botId, { startedAt: Date.now(), restarts: prev ? prev.restarts : 0, env, dir });
+  delete errors[botId];
+  writeState();
+  log(botId, 'INFO', 'Node bot starting (' + path.basename(entry.file) + ')');
+  als.run({ botId, env, dir }, () => {
+    try {
+      for (const k of Object.keys(env)) process.env[k] = env[k];
+      process.chdir(dir);
+      const file = entry.ts ? compileTs(dir, entry.file) : entry.file;
+      delete require.cache[require.resolve(file)];
+      const mod = require(file);
+      if (mod && typeof mod.start === 'function') {
+        const p = mod.start();
+        if (p && typeof p.catch === 'function') p.catch(e => botCrashed(botId, e));
+      }
+    } catch (e) { botCrashed(botId, e); }
+  });
+}
+function botCrashed(botId, e) {
+  const st = running.get(botId);
+  const restarts = st ? st.restarts : 0;
+  running.delete(botId);
+  errors[botId] = String(e && e.message ? e.message : e);
+  log(botId, 'ERROR', 'Bot crashed: ' + errors[botId]);
+  writeState();
+  if (desiredSet.has(botId) && restarts < 5) {
+    const delay = Math.min(60, Math.pow(2, restarts + 1)) * 1000;
+    log(botId, 'WARN', 'Auto-restart ' + (restarts + 1) + '/5 in ' + (delay / 1000) + 's');
+    setTimeout(() => {
+      if (!desiredSet.has(botId)) return;
+      running.set(botId, { startedAt: 0, restarts: restarts + 1, env: {}, dir: path.join(BOTS, botId) });
+      // startBot sees existing entry; clear placeholder first
+      running.delete(botId);
+      startBot(botId);
+      const cur = running.get(botId);
+      if (cur) cur.restarts = restarts + 1;
+    }, delay);
+  }
+}
+process.on('uncaughtException', e => {
+  const s = als.getStore();
+  if (s) botCrashed(s.botId, e);
+  else { log('leafhost', 'ERROR', 'Node supervisor error: ' + (e && e.message)); writeState(); }
+});
+process.on('unhandledRejection', e => {
+  const s = als.getStore();
+  if (s) botCrashed(s.botId, e instanceof Error ? e : new Error(String(e)));
+  else log('leafhost', 'ERROR', 'Node unhandled rejection: ' + String(e));
+});
+
+function poll() {
+  const desired = readJson(DESIRED, { bots: [] });
+  desiredSet = new Set(desired.bots || []);
+  for (const id of desiredSet) if (!running.has(id)) startBot(id);
+  for (const id of Array.from(running.keys())) {
+    if (!desiredSet.has(id)) {
+      log(id, 'WARN', 'Stop requested (cooperative; force stop kills Node process)');
+      running.delete(id);
+      writeState();
+    }
+  }
+}
+log('leafhost', 'OK', 'Node ' + process.version + ' engine ready');
+writeState();
+poll();
+setInterval(poll, 1000);
+setInterval(writeState, 2000);
+// Keep event loop alive even with zero bots.
+setInterval(() => {}, 60000);

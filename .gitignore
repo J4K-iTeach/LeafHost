@@ -1,0 +1,25 @@
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+*.keystore
+*.jks
+*.p12
+.env
+.env.*
+!.env.example
+admin/
+private/
+*.apk
+*.aab
+*.db
+*.sqlite
+__pycache__/
+*.pyc
+.DS_Store
+
+# Downloaded in CI (nodejs-mobile), never committed
+app/libnode/
+app/src/main/jniLibs/
