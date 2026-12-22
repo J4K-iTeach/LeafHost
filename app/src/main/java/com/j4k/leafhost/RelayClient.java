@@ -54,6 +54,12 @@ import java.util.Set;
  * uploaded to POST /v1/logs on each heartbeat so moderators can
  * follow live logs. No command can read env/secrets or run shell.
  *
+ * Webhook tunnel (V0.6.0, see WebhookManager): while any bot webhook
+ * is enabled, WebhookManager long-polls the relay for queued payloads
+ * and delivers them to the bot's local HTTP endpoint. This client only
+ * nudges WebhookManager.ensurePolling() on launch, service-alive and
+ * heartbeat; the secret hash registration and delivery live there.
+ *
  * Identity.RELAY_URL points at the deployed relay by default (V0.4.6).
  * On every main-process launch the app registers its LeafHost ID and
  * syncs existing unsynced activity + queued bug reports, then sends a
@@ -82,7 +88,7 @@ public final class RelayClient {
     static final int MAX_HEARTBEAT_LOG_LINES = 100;
     private static final Object REPORT_LOCK = new Object();
 
-    public static final String APP_VERSION = "0.4.8";
+    public static final String APP_VERSION = "0.6.0";
     private static final long HEARTBEAT_MS = 60_000L;
     private static final long HEARTBEAT_MAX_BACKOFF_MS = 5 * 60_000L;
 
@@ -119,6 +125,8 @@ public final class RelayClient {
         if (c == null || !configured() || inNodeProcess(c)) return;
         synchronized (LOCK) { appAlive = true; }
         startHeartbeat(c);
+        WebhookManager.ensurePolling(c);
+        SiteManager.ensurePolling(c);
         syncNow(c, null);
     }
 
@@ -127,6 +135,8 @@ public final class RelayClient {
         if (c == null || !configured() || inNodeProcess(c)) return;
         synchronized (LOCK) { serviceAlive = true; }
         startHeartbeat(c);
+        WebhookManager.ensurePolling(c);
+        SiteManager.ensurePolling(c);
     }
 
     /** Service gone: heartbeat continues only while the app process lives. */
@@ -189,6 +199,13 @@ public final class RelayClient {
                     // running bots. Both best-effort, never throw.
                     try { pollCommands(app); } catch (Exception ignored) {}
                     try { uploadLiveLogs(app); } catch (Exception ignored) {}
+                    // Restart webhook long-poll if it exited (e.g. all
+                    // webhooks were disabled, then one was re-enabled
+                    // while the UI was gone). No-op while polling.
+                    try { WebhookManager.ensurePolling(app); }
+                    catch (Exception ignored) {}
+                    try { SiteManager.ensurePolling(app); }
+                    catch (Exception ignored) {}
                 } catch (Exception ignored) {
                     // Silent: no log spam for a dead relay / no internet.
                 }
@@ -635,6 +652,7 @@ public final class RelayClient {
                 || n.endsWith(".db-wal") || n.endsWith(".db-shm")
                 || n.endsWith(".jar")
                 || n.endsWith(".zip") || n.endsWith(".pyc")
+                || n.endsWith(".bak")
                 || n.endsWith(".so") || n.endsWith(".node");
     }
 

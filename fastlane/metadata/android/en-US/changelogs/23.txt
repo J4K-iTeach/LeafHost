@@ -1,0 +1,1 @@
+LeafHost V0.4.9: all architectures now built and listed - LeafHost.apk / arm64-v8a (Python 3.13, recommended), armeabi-v7a armv7 (Python 3.11), x86 (Python 3.11, Python/Java only - no x86 Node upstream), x86_64 (Python 3.13), and universal with all four ABIs (Python 3.11). Device ABI and Python version shown in Settings > About.

@@ -47,7 +47,7 @@ public final class JavaDexRunner {
             LogStore.add(bot.id, "ERROR",
                     "This .jar has no classes.dex. Plain JVM jars cannot run on Android; "
                     + "convert with d8 (Android SDK) first, then import again.");
-            st.lastError = "jar has no classes.dex";
+            st.lastError = "The .jar file contains no classes.dex.";
             return false;
         }
         installStdoutRouting();
@@ -71,16 +71,20 @@ public final class JavaDexRunner {
                 if (cls == null) throw new ClassNotFoundException(
                         "No entry class Main / com.example.Main / bot.Main in jar");
                 Method main = cls.getMethod("main", String[].class);
-                LogStore.add(bot.id, "OK", "Java bot running (" + cls.getName() + ")");
+                LogStore.add(bot.id, "OK", "Java bot started (" + cls.getName() + ").");
                 main.invoke(null, (Object) new String[0]);
-                LogStore.add(bot.id, "INFO", "Java bot finished");
+                LogStore.add(bot.id, "INFO", "Java bot finished.");
             } catch (Throwable e) {
                 Throwable cause = e.getCause() != null ? e.getCause() : e;
                 if (cause instanceof InterruptedException) {
-                    LogStore.add(bot.id, "WARN", "Java bot interrupted (stop)");
+                    LogStore.add(bot.id, "INFO", "Java bot stopped.");
                 } else {
-                    LogStore.add(bot.id, "ERROR", "Java bot crashed: " + cause);
-                    BotEngine.state(bot.id).lastError = String.valueOf(cause);
+                    java.io.StringWriter sw = new java.io.StringWriter();
+                    cause.printStackTrace(new java.io.PrintWriter(sw));
+                    String trace = sw.toString().trim();
+                    LogStore.add(bot.id, "ERROR", trace);
+                    BotEngine.state(bot.id).lastError = trace;
+                    BotEngine.recordCrash(bot.id, trace);
                 }
             } finally {
                 // Stale suppression: only the current thread clears state.
@@ -107,9 +111,10 @@ public final class JavaDexRunner {
         Thread t = THREADS.get(bot.id);
         if (t != null && t.isAlive()) {
             t.interrupt();
-            LogStore.add(bot.id, "WARN", "Stop requested (Java interrupt; "
-                    + "code ignoring interrupts keeps its thread, and no "
-                    + "new instance starts until it exits)");
+            LogStore.add(bot.id, "INFO", "Stop requested. Java bots are "
+                    + "stopped by thread interrupt; code that ignores "
+                    + "interrupts exits when its current operation returns. "
+                    + "No new instance starts until it has exited.");
         }
         // BotEngine owns running/starting/stopping state (instant UI).
     }

@@ -1,0 +1,1 @@
+LeafHost V0.6.0 (BETA), including V0.4.9-V0.5.1: health monitor, crash auto-fix, backup export/restore, advanced code editor, webhooks, website hosting, PHP runtime (Ready when bundled) and prebuilt Go binaries, alerts (off by default), database row editor, persistent relay storage, all architectures, enforced Stop/Restart and formal logs.

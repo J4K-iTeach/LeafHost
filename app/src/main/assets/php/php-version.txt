@@ -1,0 +1,1 @@
+PHP is fetched in CI by tools/fetch-php.py; see that file for source and licensing.

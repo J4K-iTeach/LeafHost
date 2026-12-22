@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.os.FileObserver;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -25,7 +26,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * Runtime supervisor. Same process as the UI by design: Chaquopy embeds one
  * CPython interpreter per process, and a separate :runtime process would
  * duplicate it and break the log callback bridge. Stability comes from the
- * foreground service + cooperative stop + crash capture + auto-restart.
+ * foreground service, enforced stop (cooperative, then interruptible
+ * waits, then a forced interrupt in runner.py), crash capture with a
+ * copyable error report, and auto-restart.
  */
 public final class BotEngine {
     private BotEngine() {}
@@ -52,16 +55,48 @@ public final class BotEngine {
         public int restarts;
         public long nextRestartAt;
         public String lastError = "";
+        /** Why the bot last stopped: user stop, restart, crash, finished. */
+        public volatile String lastStopReason = "";
+        /** When the bot last crashed (epoch ms, 0 = never / unknown). */
+        public volatile long lastCrashAt;
     }
 
-    /** Display status: Stopped is shown immediately on Stop, even
-     *  while the previous instance is still exiting cooperatively. */
+    /** Accurate display status, including the brief Stopping state
+     *  while the previous instance exits. Stop is enforced by the
+     *  runner, so Stopping resolves within a few seconds. */
     public static String statusText(String botId) {
         State st = state(botId);
         if (st.restarting) return "Restarting";
         if (st.starting) return "Starting";
         if (st.running) return "Running";
+        if (st.stopping) return "Stopping";
         return "Stopped";
+    }
+
+    /** Persisted last crash for a bot: {epochMs, maskedError} or null.
+     *  Survives app restart so Copy error works after a crash. */
+    public static String[] lastCrash(Context c, String botId) {
+        init(c);
+        long at = Ui.prefs(appCtx).getLong("last_crash_at_" + botId, 0);
+        String text = Ui.prefs(appCtx).getString("last_crash_" + botId, "");
+        if (at <= 0 || text == null || text.isEmpty()) return null;
+        return new String[]{String.valueOf(at), text};
+    }
+
+    static void recordCrash(String botId, String error) {
+        State st = state(botId);
+        st.lastCrashAt = System.currentTimeMillis();
+        st.lastStopReason = "Crashed";
+        if (appCtx == null || error == null || error.isEmpty()) return;
+        String masked = LogStore.mask(error);
+        if (masked.length() > 8000) {
+            masked = masked.substring(0, 8000) + "\n[truncated]";
+        }
+        Ui.prefs(appCtx).edit()
+                .putLong("last_crash_at_" + botId, st.lastCrashAt)
+                .putString("last_crash_" + botId, masked)
+                .apply();
+        if (!st.restarting) AlertManager.notifyCrash(appCtx, botId, error);
     }
 
     public static boolean isStopping(String botId) {
@@ -84,21 +119,12 @@ public final class BotEngine {
     /** Called from Python threads. Must stay public for Chaquopy. */
     public static class Callback {
         public void onLog(String botId, String level, String message) {
-            String lvl = level;
-            String msg = message == null ? "" : message;
-            // Templates print "OK ...", "MSG ...", "WARN ...", "DB ...":
-            // promote the prefix to a real level for colored live logs.
-            String[] prefixes = {"OK ", "MSG ", "WARN ", "DB ", "ERROR ", "INFO "};
-            for (String pre : prefixes) {
-                if (msg.startsWith(pre)) {
-                    lvl = pre.trim();
-                    msg = msg.substring(pre.length());
-                    break;
-                }
-            }
-            // Spam-proofing lives in LogStore (coalescing + sampling);
-            // the bot itself is never stopped for logging a lot.
-            LogStore.add(botId, lvl, msg);
+            // LogStore owns the single formal format: it strips any
+            // timestamp/level the bot printed itself, promotes explicit
+            // OK/MSG/WARN/DB/ERROR prefixes, masks secrets, coalesces
+            // repeats and samples floods. The bot itself is never
+            // stopped for logging a lot.
+            LogStore.add(botId, level, message == null ? "" : message);
         }
 
         public void onExit(String botId, String error) {
@@ -113,8 +139,11 @@ public final class BotEngine {
             // run's state, desired entry, or restart counters.
             if (generation != 0 && generation != st.generation) {
                 // Old instance is gone: a pending start/restart waiter
-                // may proceed. Never touch the newer run's flags.
-                if (!st.running) st.stopping = false;
+                // may proceed at once. Never touch the newer run's flags.
+                synchronized (st) {
+                    if (!st.running) st.stopping = false;
+                    st.notifyAll();
+                }
                 return;
             }
             boolean wasStop = STOP_REQUESTED.remove(botId);
@@ -122,8 +151,16 @@ public final class BotEngine {
                 st.running = false;
                 st.starting = false;
                 st.stopping = false;
+                st.notifyAll(); // wake start/restart waiters instantly
             }
             if (error != null && !error.isEmpty()) st.lastError = error;
+            if (!wasStop && error != null && !error.isEmpty()) {
+                recordCrash(botId, error);
+            } else if (wasStop) {
+                st.lastStopReason = "Stopped by user";
+            } else if (error == null || error.isEmpty()) {
+                st.lastStopReason = "Finished";
+            }
             // During a manual restart the desired entry and the
             // restarting flag belong to the restart in progress; the
             // restart sequence starts the bot again immediately, with
@@ -135,6 +172,11 @@ public final class BotEngine {
             }
             if (wasStop || error == null || error.isEmpty()) removeDesired(botId);
             persistRunning();
+            if (!wasStop && (error == null || error.isEmpty())
+                    && appCtx != null) {
+                AlertManager.notifyStoppedUnexpectedly(appCtx, botId,
+                        "it finished on its own");
+            }
             if (error != null && !error.isEmpty() && !wasStop && appCtx != null) {
                 ActivityLog.record(appCtx, "bot_crashed", botId,
                         LogStore.mask(error));
@@ -147,7 +189,9 @@ public final class BotEngine {
                 long delay = Math.min(60, (long) Math.pow(2, st.restarts)) * 1000L;
                 st.nextRestartAt = System.currentTimeMillis() + delay;
                 LogStore.add(botId, "WARN",
-                        "Crashed. Auto-restart " + st.restarts + "/5 in " + (delay / 1000) + "s");
+                        "Bot crashed. Automatic restart " + st.restarts
+                        + " of 5 in " + (delay / 1000) + " seconds. "
+                        + "Use Copy error in Logs to copy the full error.");
                 final long genAtCrash = st.generation;
                 MAIN.postDelayed(() -> {
                     State cur = state(botId);
@@ -166,7 +210,9 @@ public final class BotEngine {
                 // longer backoff instead of giving up permanently.
                 st.nextRestartAt = System.currentTimeMillis() + 5 * 60 * 1000L;
                 LogStore.add(botId, "ERROR",
-                        "Bot crashed. Watchdog will retry in about 5 minutes.");
+                        "Bot crashed. The watchdog will retry in about "
+                        + "5 minutes. Use Copy error in Logs to copy the "
+                        + "full error.");
             }
             updateService();
         }
@@ -224,7 +270,7 @@ public final class BotEngine {
             if (st.nextRestartAt > System.currentTimeMillis()) continue;
             if (start(appCtx, bot, true)) {
                 LogStore.add(id, "INFO",
-                        "24/7 resume (" + reason + "): " + bot.name);
+                        "Resuming bot (" + reason + "): " + bot.name);
             }
         }
         if (any) { ensureService(); KeepAlive.scheduleWatchdog(appCtx); }
@@ -275,6 +321,8 @@ public final class BotEngine {
 
     // ---- Node IPC (files, see supervisor.js) ------------------------------
     private static boolean tailStarted;
+    private static FileObserver nodeObserver; // kept referenced
+    private static final Object NODE_WAKE = new Object();
     private static synchronized void startNodeLogTail() {
         if (tailStarted || appCtx == null) return;
         // Only main process tails; :node process writes the file.
@@ -282,6 +330,33 @@ public final class BotEngine {
         try { proc = android.app.Application.getProcessName(); } catch (Throwable ignored) {}
         if (proc != null && proc.endsWith(":node")) return;
         tailStarted = true;
+        // Event-driven Node IPC: the supervisor appends node-logs.log
+        // and atomically renames node-state.json; watching the files
+        // directory wakes the tail and refreshes bot states (waking
+        // restart waiters) the moment either changes, instead of on a
+        // 250ms poll. The poll remains only as a fallback.
+        try {
+            @SuppressWarnings("deprecation")
+            FileObserver observer = new FileObserver(
+                    appCtx.getFilesDir().getAbsolutePath(),
+                    FileObserver.CLOSE_WRITE | FileObserver.MOVED_TO
+                            | FileObserver.CREATE) {
+                @Override public void onEvent(int event, String path) {
+                    if (path == null) return;
+                    if ("node-state.json".equals(path)) {
+                        refreshNodeStates();
+                    }
+                    if ("node-logs.log".equals(path)
+                            || "node-state.json".equals(path)) {
+                        synchronized (NODE_WAKE) { NODE_WAKE.notifyAll(); }
+                    }
+                }
+            };
+            observer.startWatching();
+            nodeObserver = observer;
+        } catch (Throwable ignored) {
+            // Fallback poll below still covers Node state and logs.
+        }
         new Thread(() -> {
             File logFile = new File(appCtx.getFilesDir(), "node-logs.log");
             long offset = Ui.prefs(appCtx).getLong("node_log_offset", 0);
@@ -312,7 +387,7 @@ public final class BotEngine {
                             refreshNodeStates();
                         }
                     }
-                    Thread.sleep(250);
+                    synchronized (NODE_WAKE) { NODE_WAKE.wait(250); }
                 } catch (Exception e) {
                     try { Thread.sleep(2000); } catch (Exception ignored) {}
                 }
@@ -337,7 +412,14 @@ public final class BotEngine {
             JSONObject j = new JSONObject();
             j.put("bots", new org.json.JSONArray(ids));
             j.put("perf", Perf.mode(appCtx));
-            BotStore.writeText(nodeDesiredFile(), j.toString());
+            // Atomic rename: the supervisor watches this file, so it
+            // must never observe a half-written desired set (which
+            // would look like "stop everything").
+            File tmp = new File(appCtx.getFilesDir(), "node-desired.json.tmp");
+            BotStore.writeText(tmp, j.toString());
+            if (!tmp.renameTo(nodeDesiredFile())) {
+                BotStore.writeText(nodeDesiredFile(), j.toString());
+            }
         } catch (Exception ignored) {}
     }
 
@@ -359,15 +441,23 @@ public final class BotEngine {
                     supStopping.add(stoppingArr.optString(i));
                 }
             }
+            java.util.Set<String> nodeDesired = readDesired();
             for (BotStore.Bot b : BotStore.list(appCtx)) {
                 if (!"node".equals(b.language) && !"typescript".equals(b.language)) continue;
                 State st = state(b.id);
                 boolean isRun = alive && running != null && running.has(b.id)
                         && running.optLong(b.id, 0) > 0;
+                boolean wanted = nodeDesired.contains(b.id);
                 synchronized (st) {
-                    if (isRun && st.stopping && !st.starting && !st.restarting) {
-                        // Stop was just pressed; the supervisor state file
-                        // lags by up to one poll. Do not resurrect the bot.
+                    if (isRun && !wanted
+                            && (st.stopping || st.starting || st.restarting)) {
+                        // Stop/restart was just pressed; the supervisor
+                        // state file still shows the old instance. Do
+                        // not resurrect it or clear the restart: the
+                        // old instance is stopping, confirmed gone only
+                        // when the supervisor drops it (below).
+                        st.stopping = true;
+                        if (!st.starting && !st.restarting) st.running = false;
                     } else if (isRun) {
                         if (!st.running) {
                             st.startedAt = running.optLong(b.id,
@@ -382,14 +472,15 @@ public final class BotEngine {
                         // (stop hook not settled): no new start yet.
                         st.stopping = true;
                         if (!st.starting && !st.restarting) st.running = false;
-                    } else if (!readDesired().contains(b.id)) {
+                    } else if (!wanted) {
                         // Supervisor confirmed the old instance is gone.
                         st.stopping = false;
                         if (!st.starting && !st.restarting) st.running = false;
                     } else if (!alive && !st.starting && !st.restarting) {
                         st.running = false;
-                        st.lastError = "Node engine stopped";
+                        st.lastError = "Node engine stopped.";
                     }
+                    st.notifyAll(); // wake restart waiters on state change
                 }
                 if (errors != null && errors.has(b.id)) st.lastError = errors.optString(b.id, "");
             }
@@ -422,6 +513,7 @@ public final class BotEngine {
                     st.restarting = false;
                     st.generation++;
                     st.restartSeq++;
+                    st.notifyAll();
                 }
                 // Desired bots start fresh when the engine returns; a
                 // stale restart marker must not restart them again.
@@ -429,7 +521,7 @@ public final class BotEngine {
                 catch (Exception ignored) {}
             }
         }
-        LogStore.add("leafhost", "WARN", "Node engine force restart requested");
+        LogStore.add("leafhost", "WARN", "Node engine restart requested.");
     }
 
     public static State state(String botId) {
@@ -506,14 +598,59 @@ public final class BotEngine {
                     + ". Bots cannot start. See Settings for appeal info.");
             return false;
         }
-        if ("php".equals(bot.language) || "go".equals(bot.language)) {
+        // PHP/Go pre-checks run before the claim so a bot that cannot
+        // run on this device/APK never enters desired-running and the
+        // watchdog never retries it in a loop.
+        if ("php".equals(bot.language) && !PhpRunner.isAvailable(appCtx)) {
             synchronized (st) { st.restarting = false; st.starting = false; }
-            LogStore.add(bot.id, "WARN", bot.languageLabel()
-                    + " runtime module is coming in a later LeafHost phase. "
-                    + "Your code is saved locally; Python, Node.js and TypeScript run today.");
+            LogStore.add(bot.id, "ERROR", PhpRunner.unavailableReason(appCtx));
+            st.lastError = PhpRunner.unavailableReason(appCtx);
+            return false;
+        }
+        if ("php".equals(bot.language) && PhpRunner.entryFile(bot) == null) {
+            synchronized (st) { st.restarting = false; st.starting = false; }
+            String msg = "No PHP entry file found. Expected main.php, "
+                    + "index.php or bot.php in the bot folder.";
+            LogStore.add(bot.id, "ERROR", msg);
+            st.lastError = msg;
+            return false;
+        }
+        if ("go".equals(bot.language) && !GoRunner.hasBinary(bot)) {
+            synchronized (st) { st.restarting = false; st.starting = false; }
+            String msg = "Go source cannot be compiled on this phone. "
+                    + GoRunner.BUILD_GUIDANCE;
+            LogStore.add(bot.id, "ERROR", msg);
+            st.lastError = msg;
             return false;
         }
         return claimAndLaunch(bot, isRestart, 0, true);
+    }
+
+    /** Read-only launch preparation done in parallel while the previous
+     *  instance exits, so restart latency is the old exit only, not the
+     *  old exit plus preparation. Token scan is cache warm-up only
+     *  (actual migration rewrites source after the old instance is
+     *  gone); the environment is deliberately NOT prepared here, it is
+     *  read fresh after migration so a just-migrated token is included
+     *  and Env edits made during the wait win. */
+    private static final class PreparedLaunch {
+        String entry;
+        boolean requirementsWarning;
+    }
+
+    private static PreparedLaunch prepareLaunch(BotStore.Bot bot) {
+        PreparedLaunch prepared = new PreparedLaunch();
+        prepared.entry = bot.entry == null ? "main.py" : bot.entry;
+        try { TokenMigrator.warmCache(bot); } catch (Throwable ignored) {}
+        if (!isNode(bot) && !"java".equals(bot.language)
+                && !"php".equals(bot.language)
+                && !"go".equals(bot.language)) {
+            try {
+                prepared.requirementsWarning =
+                        !PipInstaller.requirementsUpToDate(bot.dir);
+            } catch (Throwable ignored) {}
+        }
+        return prepared;
     }
 
     /** Atomically claim the one launch slot, then launch (waiting for a
@@ -521,12 +658,22 @@ public final class BotEngine {
      *  means this claim belongs to that manual restart. */
     private static boolean claimAndLaunch(BotStore.Bot bot, boolean isRestart,
                                           long restartSeq, boolean logActivity) {
+        return claimAndLaunch(bot, isRestart, restartSeq, logActivity, null);
+    }
+
+    private static boolean claimAndLaunch(BotStore.Bot bot, boolean isRestart,
+                                          long restartSeq, boolean logActivity,
+                                          PreparedLaunch prepared) {
         State st = state(bot.id);
         final long gen;
         final boolean waitForOld;
         synchronized (st) {
             if (st.running || st.starting) return false; // already the one instance
-            if (st.restarting && restartSeq != st.restartSeq) return false;
+            // A restart claim is valid only while that exact restart is
+            // still the latest command: a Stop pressed after the waiter
+            // woke but before this claim must win (latest command wins).
+            if (restartSeq != 0
+                    && (restartSeq != st.restartSeq || !st.restarting)) return false;
             if (restartSeq == 0) st.restarting = false;
             st.starting = true;
             gen = ++st.generation;
@@ -534,6 +681,7 @@ public final class BotEngine {
             if (!isRestart) st.restarts = 0;
             st.nextRestartAt = 0;
             st.lastError = "";
+            st.notifyAll();
         }
         addDesired(bot.id);
         if (logActivity) {
@@ -544,14 +692,17 @@ public final class BotEngine {
         ensureService();
         persistRunning();
         if (!waitForOld) {
-            launch(bot, gen, isRestart);
+            launch(bot, gen, isRestart, prepared);
             return true;
         }
         // Previous instance still exiting: UI shows STARTING/RESTARTING
         // instantly, launch only once its polling thread is really gone.
+        // Preparation runs in parallel with the exit on this thread.
         new Thread(() -> {
+            PreparedLaunch ready = prepared != null ? prepared
+                    : prepareLaunch(bot);
             if (waitForOldExit(bot, gen, restartSeq)) {
-                launch(bot, gen, isRestart);
+                launch(bot, gen, isRestart, ready);
             }
         }, "leafhost-start-wait").start();
         return true;
@@ -565,6 +716,8 @@ public final class BotEngine {
                 return state(bot.id).stopping;
             }
             if ("java".equals(bot.language)) return JavaDexRunner.isAlive(bot.id);
+            if ("php".equals(bot.language)) return PhpRunner.isAlive(bot.id);
+            if ("go".equals(bot.language)) return GoRunner.isAlive(bot.id);
             return Python.getInstance().getModule("runner")
                     .callAttr("is_running", bot.id).toBoolean();
         } catch (Throwable t) {
@@ -573,52 +726,110 @@ public final class BotEngine {
     }
 
     /**
-     * Wait for the previous instance to exit: fast poll for about 5s
-     * (template bots cancel polling in well under a second), then keep
-     * waiting at a slower poll rather than ever starting a duplicate.
-     * Code that ignores the stop signal therefore stays RESTARTING /
-     * STARTING with one clear log line until it exits or the user stops
-     * it; it is never replaced while still polling. Returns false when
-     * this claim was superseded (manual stop / newer restart).
+     * Wait for the previous instance to exit, event-driven: Callback
+     * .onExit (Python), refreshNodeStates (Node, via FileObserver on
+     * the supervisor state file) and every command transition notify
+     * the State, so the waiter wakes the moment the old instance is
+     * gone instead of on a 50ms poll. A short timed slice remains as
+     * fallback for exits with no callback (Java thread end) and any
+     * missed notify; slices widen after the first seconds so a bot
+     * stuck in a native call does not burn CPU. The new instance is
+     * never started while the previous one may still be polling.
+     * Returns false when this claim was superseded (manual stop /
+     * newer restart): the latest command always wins.
      */
     private static boolean waitForOldExit(BotStore.Bot bot, long claimGen,
                                           long restartSeq) {
         State st = state(bot.id);
-        long deadline = System.currentTimeMillis() + 5000;
+        long startedAt = System.currentTimeMillis();
+        long deadline = startedAt + 3000;
         boolean logged = false;
         while (true) {
             synchronized (st) {
-                if (claimGen != 0 && st.generation != claimGen) return false;
-                if (restartSeq != 0
-                        && (st.restartSeq != restartSeq || !st.restarting)) return false;
-                if (claimGen == 0 && restartSeq == 0) return false;
+                if (superseded(st, claimGen, restartSeq)) return false;
             }
             if (!oldInstanceAlive(bot)) {
-                synchronized (st) { st.stopping = false; }
+                synchronized (st) {
+                    if (superseded(st, claimGen, restartSeq)) return false;
+                    st.stopping = false;
+                    st.notifyAll();
+                }
                 return true;
             }
             long now = System.currentTimeMillis();
             if (now >= deadline && !logged) {
                 logged = true;
-                LogStore.add(bot.id, "WARN", "Previous instance is still "
-                        + "exiting after 5s; the new instance will start "
-                        + "only when it has fully stopped (no duplicate "
-                        + "polling). Press Stop to cancel, or Force Restart "
-                        + "Engine in Settings if the code ignores stop.");
+                LogStore.add(bot.id, "WARN", "The previous instance is "
+                        + "still stopping. The new instance will start "
+                        + "when it has fully stopped.");
             }
-            try {
-                Thread.sleep(now < deadline ? 50 : 500);
-            } catch (InterruptedException e) {
-                return false;
+            long elapsed = now - startedAt;
+            long slice = elapsed < 1000 ? 15 : elapsed < 3000 ? 50 : 250;
+            synchronized (st) {
+                if (superseded(st, claimGen, restartSeq)) return false;
+                // Exit was notified between the alive check and this
+                // lock (stopping cleared under the lock): recheck the
+                // instance almost at once instead of sleeping through
+                // the notify, but never spin if state is inconsistent.
+                try {
+                    st.wait(st.stopping ? slice : 5);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
             }
+        }
+    }
+
+    /** True when a newer command replaced the claim being waited on. */
+    private static boolean superseded(State st, long claimGen, long restartSeq) {
+        if (claimGen == 0 && restartSeq == 0) return true;
+        if (claimGen != 0 && st.generation != claimGen) return true;
+        return restartSeq != 0
+                && (st.restartSeq != restartSeq || !st.restarting);
+    }
+
+    /**
+     * Move any hardcoded bot token/secret in the project source to the
+     * bot environment (.env / Env tab) before launch, so a token pasted
+     * into main.py is accepted and secured automatically. The secret
+     * value is never logged; only the key names are recorded.
+     */
+    public static TokenMigrator.Result migrateTokens(BotStore.Bot bot) {
+        try {
+            TokenMigrator.Result r = TokenMigrator.migrate(bot);
+            if (r.changed()) {
+                LogStore.add(bot.id, "WARN",
+                        "A hardcoded secret was detected in the bot code "
+                        + "and moved to the bot environment (.env): "
+                        + String.join(", ", r.keys)
+                        + ". The source now reads it from the environment; "
+                        + "the original file was backed up with a .bak "
+                        + "extension.");
+                if (appCtx != null) {
+                    ActivityLog.record(appCtx, "token_migrated", bot.id,
+                            String.join(", ", r.keys));
+                }
+            }
+            return r;
+        } catch (Throwable t) {
+            LogStore.add(bot.id, "WARN",
+                    "Secret check could not be completed: " + t.getMessage());
+            return new TokenMigrator.Result();
         }
     }
 
     /** Launch the claimed instance. Caller holds the starting claim and
      *  the previous instance is gone. */
-    private static void launch(BotStore.Bot bot, long gen, boolean isRestart) {
+    private static void launch(BotStore.Bot bot, long gen, boolean isRestart,
+                               PreparedLaunch prepared) {
         State st = state(bot.id);
         BotStore.ensureDb(bot.dir);
+        if (isNode(bot) || "java".equals(bot.language)
+                || "php".equals(bot.language)
+                || "go".equals(bot.language)) {
+            migrateTokens(bot);
+        }
         if (isNode(bot)) {
             synchronized (st) {
                 if (st.generation != gen || !st.starting) return;
@@ -633,11 +844,48 @@ public final class BotEngine {
                 st.running = true;
                 st.startedAt = System.currentTimeMillis();
                 st.lastError = "";
+                st.notifyAll();
             }
             persistRunning();
             ensureService();
             ensureNodeService();
             LogStore.add(bot.id, "INFO", bot.languageLabel() + " bot start requested");
+            return;
+        }
+        if ("php".equals(bot.language) || "go".equals(bot.language)) {
+            synchronized (st) {
+                if (st.generation != gen || !st.starting) return;
+            }
+            boolean started = "php".equals(bot.language)
+                    ? PhpRunner.start(appCtx, bot, gen)
+                    : GoRunner.start(appCtx, bot, gen);
+            synchronized (st) {
+                if (st.generation != gen) {
+                    // Stop raced the launch: kill this process only
+                    // when no newer claim owns the bot now.
+                    if (!st.starting && !st.running) {
+                        if ("php".equals(bot.language)) PhpRunner.stop(bot);
+                        else GoRunner.stop(bot);
+                    }
+                    st.notifyAll();
+                    return;
+                }
+                if (!started) {
+                    st.starting = false;
+                    st.restarting = false;
+                    st.stopping = false;
+                    st.running = false;
+                    // Pre-checks in start() cover the permanent cases;
+                    // a launch failure here is transient, so let the
+                    // watchdog retry after a pause instead of looping.
+                    st.nextRestartAt = System.currentTimeMillis() + 30000;
+                    st.notifyAll();
+                    persistRunning();
+                    updateService();
+                }
+                // On success NativeBotProcess owns starting->running
+                // and the exit report (generation-fenced).
+            }
             return;
         }
         if ("java".equals(bot.language)) {
@@ -647,8 +895,11 @@ public final class BotEngine {
             boolean started = JavaDexRunner.start(appCtx, bot);
             synchronized (st) {
                 if (st.generation != gen) {
-                    // Stop raced the launch: interrupt the new thread.
-                    JavaDexRunner.stop(bot);
+                    // Stop raced the launch: interrupt this thread only
+                    // when no newer claim owns the bot now, so a late
+                    // stop can never kill the replacement instance.
+                    if (!st.starting && !st.running) JavaDexRunner.stop(bot);
+                    st.notifyAll();
                     return;
                 }
                 st.starting = false;
@@ -663,20 +914,25 @@ public final class BotEngine {
                     // Do not let resume/watchdog retry a broken jar in a loop.
                     st.nextRestartAt = System.currentTimeMillis() + 30000;
                 }
+                st.notifyAll();
             }
             persistRunning();
             updateService();
             return;
         }
-        if (!PipInstaller.requirementsUpToDate(bot.dir)) {
-            LogStore.add(bot.id, "WARN", "requirements.txt found but not installed yet. "
-                    + "Open this bot > Packages > Install requirements, then restart.");
+        if (prepared != null ? prepared.requirementsWarning
+                : !PipInstaller.requirementsUpToDate(bot.dir)) {
+            LogStore.add(bot.id, "WARN", "requirements.txt was found but "
+                    + "its packages are not installed yet. Open this bot, "
+                    + "then Packages, then Install requirements, and restart.");
         }
         Thread startThread = new Thread(() -> {
             try {
+                migrateTokens(bot);
                 PyObject runner = Python.getInstance().getModule("runner");
                 JSONObject env = new JSONObject(BotStore.envJson(bot));
                 env.put("LEAFHOST_PERF", Perf.mode(appCtx));
+                SiteManager.applyPortEnv(appCtx, bot, env);
                 boolean started = false;
                 for (int attempt = 0; attempt < 2 && !started; attempt++) {
                     synchronized (st) {
@@ -686,26 +942,32 @@ public final class BotEngine {
                                 st.starting = false;
                                 st.restarting = false;
                             }
+                            st.notifyAll();
                             updateService();
                             return;
                         }
                     }
                     started = runner.callAttr("start_bot", bot.id,
                             bot.dir.getAbsolutePath(), env.toString(), CALLBACK,
-                            bot.entry == null ? "main.py" : bot.entry, gen)
+                            prepared != null ? prepared.entry
+                                    : bot.entry == null ? "main.py" : bot.entry,
+                            gen)
                             .toBoolean();
                     if (!started) {
                         // Runner still sees the previous thread (or a stop
-                        // raced ahead of this claim): join it, then retry
-                        // once. Never replace a live polling instance.
-                        runner.callAttr("wait_stopped", bot.id, 5.0);
+                        // raced ahead of this claim): join that instance,
+                        // then retry once. Generation-fenced: a newer
+                        // instance is never joined or disturbed.
+                        runner.callAttr("wait_stopped", bot.id, 5.0, gen);
                     }
                 }
                 synchronized (st) {
                     if (st.generation != gen) {
-                        // Stop pressed while starting: cancel polling now.
-                        try { runner.callAttr("stop_bot", bot.id, st.generation); }
-                        catch (Throwable ignored) {}
+                        // Stop/restart raced this launch. That command
+                        // already signalled the runner with its own
+                        // generation; stopping again here could kill a
+                        // newer instance that replaced this one.
+                        st.notifyAll();
                         return;
                     }
                     st.starting = false;
@@ -718,21 +980,25 @@ public final class BotEngine {
                     } else if (runner.callAttr("is_running", bot.id).toBoolean()) {
                         // The one existing instance owns the state.
                         st.running = true;
-                        LogStore.add(bot.id, "WARN", "Bot is already running");
+                        LogStore.add(bot.id, "WARN", "Bot is already running.");
                     } else {
                         st.running = false;
                         st.nextRestartAt = System.currentTimeMillis() + 30000;
                         LogStore.add(bot.id, "WARN",
-                                "Bot did not start; watchdog will retry.");
+                                "Bot did not start. The watchdog will retry.");
                     }
+                    st.notifyAll();
                 }
                 if (STOP_REQUESTED.contains(bot.id)) {
-                    try { runner.callAttr("stop_bot", bot.id, st.generation); }
-                    catch (Throwable ignored) {}
                     synchronized (st) {
                         if (st.generation == gen) {
+                            // Stop recorded without a generation bump
+                            // (defensive): cancel this instance only.
+                            try { runner.callAttr("stop_bot", bot.id, gen); }
+                            catch (Throwable ignored) {}
                             st.running = false;
                             st.stopping = true;
+                            st.notifyAll();
                         }
                     }
                 }
@@ -746,6 +1012,7 @@ public final class BotEngine {
                         st.stopping = false;
                         st.lastError = String.valueOf(t);
                         st.nextRestartAt = System.currentTimeMillis() + 30000;
+                        st.notifyAll();
                     }
                 }
                 LogStore.add(bot.id, "ERROR", "Engine failed to start bot: " + t);
@@ -783,6 +1050,7 @@ public final class BotEngine {
             st.running = false;
             st.stopping = wasInstance;
             stopGen = ++st.generation; // invalidate pending launch claims
+            st.notifyAll(); // superseded waiters exit at once
         }
         if (!forRestart) removeDesired(bot.id);
         if (isNode(bot)) {
@@ -797,6 +1065,13 @@ public final class BotEngine {
         }
         if ("java".equals(bot.language)) {
             JavaDexRunner.stop(bot);
+            if (!forRestart && wasActive) LogStore.add(bot.id, "INFO", "Bot stopped");
+            return wasActive;
+        }
+        if ("php".equals(bot.language) || "go".equals(bot.language)) {
+            STOP_REQUESTED.add(bot.id);
+            if ("php".equals(bot.language)) PhpRunner.stop(bot);
+            else GoRunner.stop(bot);
             if (!forRestart && wasActive) LogStore.add(bot.id, "INFO", "Bot stopped");
             return wasActive;
         }
@@ -833,8 +1108,7 @@ public final class BotEngine {
     public static void restart(Context c, BotStore.Bot bot) {
         init(c);
         State st = state(bot.id);
-        if (Identity.isBanned(appCtx)
-                || "php".equals(bot.language) || "go".equals(bot.language)) {
+        if (Identity.isBanned(appCtx)) {
             start(c, bot, true);
             return;
         }
@@ -859,12 +1133,16 @@ public final class BotEngine {
             return;
         }
         new Thread(() -> {
+            // Prepare (token cache warm, entry, requirements) while the
+            // old instance exits, so the new launch is immediate.
+            PreparedLaunch prepared = prepareLaunch(bot);
             if (!waitForOldExit(bot, 0, seq)) return;
             synchronized (st) {
                 if (st.restartSeq != seq || !st.restarting) return;
                 st.stopping = false;
+                st.notifyAll();
             }
-            claimAndLaunch(bot, true, seq, false);
+            claimAndLaunch(bot, true, seq, false, prepared);
         }, "leafhost-restart").start();
     }
 

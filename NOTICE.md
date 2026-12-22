@@ -38,9 +38,16 @@ Transitive dependencies of the packages above (for example urllib3,
 certifi, anyio, soupsieve) are not listed individually here; generate the
 full list from the exact resolved versions at release time.
 
+## Bundled PHP runtime (V0.6.0)
+
+| Component | License | Notes |
+|---|---|---|
+| [PHP](https://www.php.net/) | PHP License v3.01 | The PHP CLI (`libphp.so`) and its dependency closure are fetched at build time in CI by `tools/fetch-php.py` from the official [Termux](https://termux.dev/) package repository (per architecture: aarch64, arm, i686, x86_64), verified against the repository `Packages` index hashes, and bundled in the APK `jniLibs`. The PHP binaries are not committed to this repository. PHP is distributed under the PHP License v3.01; the Termux packages that provide PHP and its libraries are built by the Termux project from the respective upstream sources, each under its own license (for example OpenSSL, libxml2, SQLite, zlib and curl — see the Termux package metadata for the exact set). Composer, when installed in-app at the user's request, is downloaded from getcomposer.org, verified, and remains under its own MIT license. |
+
 ## Packages installed at runtime
 
-Packages a user installs through the in-app pip / npm / Maven installers are
+Packages a user installs through the in-app pip / npm / Maven / Composer
+installers are
 downloaded by the user, onto the user's device, from PyPI / the npm registry
 / Maven Central. They are not part of LeafHost and remain under their own
 licenses.

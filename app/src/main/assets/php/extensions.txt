@@ -1,0 +1,1 @@
+# Generated in CI by tools/fetch-php.py (bundled PHP extensions).

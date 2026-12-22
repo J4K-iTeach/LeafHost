@@ -1,4 +1,4 @@
-# LeafHost Terms of Use (V0.4.8)
+# LeafHost Terms of Use (V0.6.0)
 
 Powered by J4K iTeach, Inc.
 
@@ -51,9 +51,29 @@ secrets never leave your phone. Relay
 data is encrypted in transit and at rest, but LeafHost is not end-to-end
 private from platform moderation.
 
+## Webhooks and website hosting
+
+If you enable a webhook or website address for a bot, you are responsible
+for what you receive and publish through it and for keeping its secret
+private. Anyone who has a website address can view that site. Webhook and
+website traffic passes through the relay as described in PRIVACY.md; these
+features must not be used for illegal content, spam, phishing, malware,
+or evading a suspension or ban. Availability depends on your phone being
+on, online and running LeafHost; no uptime is guaranteed, webhook
+payloads expire after 10 minutes, and website visitors see an offline
+page when your phone cannot answer.
+
+## Alerts
+
+Alerts are optional and off by default. Enabling them does not guarantee
+delivery: Android, battery settings and network conditions can delay or
+suppress notifications.
+
 ## Backups, warranty, liability, updates
 
 Backups survive uninstall only in your chosen folder; factory reset wipes
-them. LeafHost is provided as-is without warranty; liability is limited to
+them. Exported backup files (for example in `Downloads/LeafHost`) are your
+responsibility to store securely, especially if you chose to include
+environment secrets. LeafHost is provided as-is without warranty; liability is limited to
 the maximum extent allowed by law. Updates may change features and these
 terms; material changes will be disclosed in-app.

@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.HashSet;
 import java.util.Set;
@@ -26,7 +27,8 @@ import java.util.zip.ZipOutputStream;
  * Bot storage: filesDir/bots/<id>/ {main.py|index.js|index.ts|main.php|
  * main.go|bot.jar, bot.json, env.properties, data.db, logs.txt}.
  * Languages: python + node/typescript run locally; java runs dex jars;
- * php/go are detected/imported with a runtime-module-coming state.
+ * php runs the bundled PHP CLI (jniLibs libphp.so, see PhpRunner);
+ * go runs a prebuilt Android binary via the system linker (GoRunner).
  */
 public final class BotStore {
     private BotStore() {}
@@ -47,7 +49,8 @@ public final class BotStore {
                 if (ef.isFile()) return ef;
             }
             String[] names = {"main.py", "bot.py", "app.py", "run.py", "index.ts",
-                    "index.js", "bot.js", "main.js", "main.php", "main.go", "bot.jar",
+                    "index.js", "bot.js", "main.js", "main.php", "index.php",
+                    "bot.php", "main.go", "bot", "main", "bot.jar",
                     "src/main.py", "src/index.ts", "src/index.js"};
             // Prefer the file matching the declared language.
             String want = "node".equals(language) ? "index.js"
@@ -69,8 +72,12 @@ public final class BotStore {
             return "Python";
         }
         public boolean runtimeReady() {
+            // PHP readiness also depends on libphp.so being bundled for
+            // this device ABI; BotEngine.start checks that exactly.
+            // Go readiness needs a prebuilt binary; checked at start.
             return "python".equals(language) || "node".equals(language)
-                    || "typescript".equals(language) || "java".equals(language);
+                    || "typescript".equals(language) || "java".equals(language)
+                    || "php".equals(language) || "go".equals(language);
         }
         public File dbFile() { return new File(dir, "data.db"); }
     }
@@ -149,6 +156,12 @@ public final class BotStore {
         writeText(new File(dir, mainFileName(language)), code);
         writeText(new File(dir, "env.properties"), defaultEnv(template));
         ensureDb(dir);
+        Bot created = read(dir);
+        // A token pasted directly into code is accepted and moved to
+        // the bot environment (.env) automatically.
+        if (created != null) {
+            try { TokenMigrator.migrate(created); } catch (Exception ignored) {}
+        }
         return read(dir);
     }
 
@@ -163,8 +176,14 @@ public final class BotStore {
         j.put("createdAt", System.currentTimeMillis());
         writeText(new File(copy.dir, "bot.json"), j.toString(2));
         new File(copy.dir, "logs.txt").delete();
+        new File(copy.dir, HealthMonitor.HEALTH_FILE).delete();
+        HealthMonitor.invalidate(copy.id);
         new File(copy.dir, ".stop").delete();
         new File(copy.dir, ".restart").delete();
+        Bot duplicated = read(copy.dir);
+        if (duplicated != null) {
+            try { TokenMigrator.migrate(duplicated); } catch (Exception ignored) {}
+        }
         return read(copy.dir);
     }
 
@@ -230,8 +249,12 @@ public final class BotStore {
         if (new File(dir, "index.ts").exists()) return "typescript";
         if (new File(dir, "index.js").exists()) return "node";
         if (new File(dir, "package.json").exists()) return "node";
-        if (new File(dir, "main.php").exists()) return "php";
-        if (new File(dir, "main.go").exists()) return "go";
+        if (new File(dir, "main.php").exists()
+                || new File(dir, "index.php").exists()
+                || new File(dir, "bot.php").exists()) return "php";
+        if (new File(dir, "main.go").exists()
+                || GoRunner.isElf(new File(dir, "bot"))
+                || GoRunner.isElf(new File(dir, "main"))) return "go";
         if (new File(dir, "bot.jar").exists()) return "java";
         return "python";
     }
@@ -242,6 +265,11 @@ public final class BotStore {
         if (n.endsWith(".js") || n.endsWith(".mjs") || n.endsWith(".cjs")) return "node";
         if (n.endsWith(".php")) return "php";
         if (n.endsWith(".go")) return "go";
+        String base = n.substring(n.lastIndexOf('/') + 1);
+        if (base.equals("bot") || base.equals("main") || base.equals("app")
+                || base.equals("bot.bin") || base.equals("main.bin")) {
+            return "go"; // prebuilt Go binary entry
+        }
         if (n.endsWith(".jar")) return "java";
         return "python";
     }
@@ -289,6 +317,9 @@ public final class BotStore {
         public long totalBytes;
         public boolean hasRequirements;
         public boolean hasPackageJson;
+        public boolean hasComposerJson;
+        public boolean hasGoMod;
+        public boolean hasGoBinary;
         public boolean hasEnv;
         public boolean wrapperStripped;
         /** Database files found in the project (root or data/ first). */
@@ -302,6 +333,13 @@ public final class BotStore {
                     + "Entry file: " + (entry.isEmpty() ? "not detected" : entry) + "\n"
                     + "requirements.txt: " + (hasRequirements ? "found" : "no") + "\n"
                     + "package.json: " + (hasPackageJson ? "found" : "no") + "\n"
+                    + "composer.json: " + (hasComposerJson
+                        ? "found (vendor/ installs on first start if missing)"
+                        : "no") + "\n"
+                    + "Go: " + (hasGoBinary ? "prebuilt binary found"
+                        : hasGoMod ? "source only (cross-compile to a "
+                            + "binary named bot; see README guidance)"
+                        : "no") + "\n"
                     + ".env file: " + (hasEnv
                         ? "found (imported to Env tab, values masked in logs)" : "no")
                     + (databases.isEmpty() ? "\nDatabase: none in zip"
@@ -320,6 +358,11 @@ public final class BotStore {
         public final Map<String, byte[]> files = new LinkedHashMap<>();
         public ProjectInfo info = new ProjectInfo();
         public String botName = "Imported Bot";
+        /** True when the zip is a LeafHost backup (manifest found). */
+        public boolean isLeafHostBackup;
+        /** bot-backup / all-bots-backup / "" for a plain project zip. */
+        public String backupKind = "";
+        public String backupBotId = "";
         /** Import the detected database as the bot's main data.db. */
         public boolean useDatabaseAsMain = true;
     }
@@ -332,8 +375,9 @@ public final class BotStore {
             "src/index.js", "src/bot.js", "src/main.js",
             "src/index.ts", "src/bot.ts", "src/main.ts",
             "app/main.py", "app/index.js", "bot/main.py", "bot/index.js",
-            "main.php", "index.php", "src/main.php",
-            "main.go", "cmd/main.go", "bot.jar", "main.jar"};
+            "main.php", "index.php", "bot.php", "src/main.php",
+            "src/index.php", "main.go", "cmd/main.go", "bot", "main",
+            "bot.jar", "main.jar"};
 
     /** Candidate entry files present in a project folder, best first. */
     public static List<String> candidateEntries(File dir) {
@@ -466,6 +510,13 @@ public final class BotStore {
             }
             String base = rel.substring(slash + 1).toLowerCase();
             if (base.equals("requirements.txt")) info.hasRequirements = true;
+            if (base.equals("composer.json")) info.hasComposerJson = true;
+            if (base.equals("go.mod")) info.hasGoMod = true;
+            if ((base.equals("bot") || base.equals("main"))
+                    && e.getValue().length > 4
+                    && e.getValue()[0] == 0x7f && e.getValue()[1] == 'E') {
+                info.hasGoBinary = true;
+            }
             if (base.equals("package.json")) info.hasPackageJson = true;
             if (base.equals(".env") || base.equals("env.properties")) info.hasEnv = true;
             if (DbManager.isDbFileName(base)) info.databases.add(rel);
@@ -496,7 +547,10 @@ public final class BotStore {
         if (entry.isEmpty() || !files.containsKey(entry)) {
             entry = "";
             for (String cand : ENTRY_CANDIDATES) {
-                if (files.containsKey(cand)) { entry = cand; break; }
+                if (!files.containsKey(cand)) continue;
+                if ((cand.equals("bot") || cand.equals("main"))
+                        && !info.hasGoBinary) continue;
+                entry = cand; break;
             }
         }
         if (entry.isEmpty()) {
@@ -596,6 +650,29 @@ public final class BotStore {
         } else {
             imp.files.putAll(raw);
         }
+        // LeafHost backup manifest: name/kind come from the manifest,
+        // and the manifest files themselves are not project files.
+        for (String manifestName : new String[]{
+                BackupManager.MANIFEST_NAME,
+                BackupManager.LEGACY_MANIFEST_NAME}) {
+            byte[] rawManifest = imp.files.get(manifestName);
+            if (rawManifest == null) continue;
+            try {
+                JSONObject meta = new JSONObject(new String(rawManifest,
+                        StandardCharsets.UTF_8));
+                if ("LeafHost".equals(meta.optString("app"))) {
+                    imp.isLeafHostBackup = true;
+                    imp.backupKind = meta.optString("kind", "all-bots-backup");
+                    JSONObject bot = meta.optJSONObject("bot");
+                    if (bot != null) {
+                        imp.backupBotId = bot.optString("id", "");
+                        String name = bot.optString("name", "");
+                        if (!name.isEmpty()) imp.botName = name;
+                    }
+                }
+            } catch (Exception ignored) {}
+            imp.files.remove(manifestName);
+        }
         ProjectInfo info = analyzeProject(imp.files);
         info.skipped = skipped;
         info.wrapperStripped = imp.info.wrapperStripped;
@@ -603,7 +680,9 @@ public final class BotStore {
         if (info.entry.isEmpty()) {
             throw new Exception("No entry file detected in zip. Expected "
                     + "main.py / bot.py / app.py, index.js / bot.js, "
-                    + "src/index.*, package.json main, or a Procfile.");
+                    + "main.php / index.php, main.go or a prebuilt Go "
+                    + "binary named bot, src/index.*, package.json "
+                    + "main, or a Procfile.");
         }
         return imp;
     }
@@ -623,6 +702,10 @@ public final class BotStore {
         for (Map.Entry<String, byte[]> e : imp.files.entrySet()) {
             String rel = e.getKey();
             if (rel.equals("bot.json")) continue; // LeafHost identity wins
+            if (rel.equals(HealthMonitor.HEALTH_FILE)
+                    || rel.equals(BackupManager.MANIFEST_NAME)
+                    || rel.equals(BackupManager.LEGACY_MANIFEST_NAME)
+                    || rel.toLowerCase(Locale.US).endsWith(".bak")) continue;
             File out = safeResolve(bot, rel);
             if (out == null) continue;
             if (out.getParentFile() != null) out.getParentFile().mkdirs();
@@ -664,6 +747,10 @@ public final class BotStore {
             }
         }
         if (!new File(bot.dir, "data.db").isFile()) ensureDb(bot.dir);
+        Bot imported = get(c, bot.id);
+        if (imported != null) {
+            try { TokenMigrator.migrate(imported); } catch (Exception ignored) {}
+        }
         return get(c, bot.id);
     }
 
@@ -677,7 +764,18 @@ public final class BotStore {
         }
         String language = languageForFile(lower);
         String botName = displayName == null ? "Imported Bot"
-                : displayName.replaceAll("(?i)\\.(py|js|mjs|cjs|ts|php|go|jar)$", "");
+                : displayName.replaceAll("(?i)\\.(py|js|mjs|cjs|ts|php|go|jar|bin)$", "");
+        if ("go".equals(language)
+                && !lower.endsWith(".go")) {
+            // Prebuilt Go binary import: keep the bytes exactly.
+            Bot bot = create(c, botName, "Custom", "imported", language, "");
+            new File(bot.dir, "main.go").delete();
+            FileOutputStream fos = new FileOutputStream(new File(bot.dir, "bot"));
+            fos.write(readAll(in, 60 * 1024 * 1024));
+            fos.close();
+            setEntry(c, bot, "bot");
+            return get(c, bot.id);
+        }
         if ("java".equals(language)) {
             Bot bot = create(c, botName, "Custom", "imported", language, "");
             FileOutputStream fos = new FileOutputStream(bot.mainFile());
@@ -735,7 +833,7 @@ public final class BotStore {
         String n = f.getName().toLowerCase();
         String[] ext = {".py", ".js", ".mjs", ".cjs", ".ts", ".json", ".txt",
                 ".md", ".env", ".properties", ".yml", ".yaml", ".toml", ".ini",
-                ".cfg", ".php", ".go", ".html", ".css", ".xml", ".csv", ".sh",
+                ".cfg", ".php", ".go", ".java", ".html", ".css", ".xml", ".csv", ".sh",
                 ".gitignore", ".gitkeep"};
         for (String e : ext) if (n.endsWith(e)) return true;
         return n.equals("procfile") || n.equals("dockerfile")
@@ -773,7 +871,14 @@ public final class BotStore {
             } else {
                 String n = k.getName();
                 if (n.equals("logs.txt") || n.equals("logs.1.txt")
-                        || n.equals(".stop") || n.equals(".restart")) continue;
+                        || n.equals(".stop") || n.equals(".restart")
+                        || n.equals(HealthMonitor.HEALTH_FILE)
+                        || n.equals("data.db-journal")
+                        || n.equals("data.db-wal")
+                        || n.equals("data.db-shm")) continue;
+                // .bak files may contain a migrated hardcoded secret in
+                // the original source; never export them.
+                if (n.toLowerCase(Locale.US).endsWith(".bak")) continue;
                 if (!includeEnv && (n.equals("env.properties")
                         || n.equals(".env"))) continue;
                 if (!includeDb && (n.equals("data.db")
@@ -810,6 +915,26 @@ public final class BotStore {
                 if (!new File(bot.dir, "requirements.txt").exists()) {
                     writeText(new File(bot.dir, "requirements.txt"),
                             "# Add pip packages here, then install from the Pkgs tab.\n");
+                }
+            } else if ("php".equals(bot.language)) {
+                new File(bot.dir, "src").mkdirs();
+                writeText(new File(bot.dir, "src/.gitkeep"), "");
+                if (!new File(bot.dir, "composer.json").exists()) {
+                    writeText(new File(bot.dir, "composer.json"),
+                            "{\n  \"name\": \"leafhost/php-bot\",\n"
+                            + "  \"require\": {},\n"
+                            + "  \"autoload\": { \"psr-4\": "
+                            + "{ \"Bot\\\\\": \"src/\" } }\n}\n");
+                }
+            } else if ("go".equals(bot.language)) {
+                new File(bot.dir, "internal").mkdirs();
+                writeText(new File(bot.dir, "internal/.gitkeep"), "");
+                if (!new File(bot.dir, "go.mod").exists()) {
+                    writeText(new File(bot.dir, "go.mod"),
+                            "module leafhost-bot\n\ngo 1.22\n");
+                }
+                if (!new File(bot.dir, "README.md").exists()) {
+                    writeText(new File(bot.dir, "README.md"), GO_README);
                 }
             } else if ("node".equals(bot.language)
                     || "typescript".equals(bot.language)) {
@@ -902,8 +1027,12 @@ public final class BotStore {
             case "telegram-ts": return TELEGRAM_TS;
             case "discord-ts": return DISCORD_TS;
             case "custom-ts": case "echo-ts": return ECHO_TS;
-            case "telegram-php": case "discord-php": case "custom-php": return PHP_TEMPLATE;
-            case "telegram-go": case "discord-go": case "custom-go": return GO_TEMPLATE;
+            case "telegram-php": return TELEGRAM_PHP;
+            case "discord-php": return DISCORD_PHP;
+            case "custom-php": return CUSTOM_PHP;
+            case "telegram-go": return TELEGRAM_GO;
+            case "discord-go": return DISCORD_GO;
+            case "custom-go": return CUSTOM_GO;
             default:
                 if (tpl.endsWith("-java")) return JAVA_TEMPLATE;
                 return BLANK;
@@ -922,7 +1051,8 @@ public final class BotStore {
 
     private static final String HEADER =
             "# LeafHost bot - runs locally on this phone.\n"
-            + "# Secrets: put them in the Env tab (BOT_ENV), never hardcode tokens.\n"
+            + "# Secrets belong in the Env tab (.env). A token pasted into code\n"
+            + "# is moved to the environment automatically on save and start.\n"
             + "import os, time\n"
             + "STOP = globals().get('LEAFHOST_STOP')\n"
             + "ENV = globals().get('BOT_ENV', {})\n"
@@ -1027,12 +1157,12 @@ public final class BotStore {
             + "    global _conflict_count\n"
             + "    _conflict_count = 0  # polling works again\n"
             + "    if cooled_down(update.effective_user.id):\n"
-            + "        return  # spam guard: one answer per user per 0.5s\n"
+            + "        return  # rate limit: one answer per user per 0.5 seconds\n"
             + "    await _reply(update, 'Welcome. This bot runs locally on a phone with LeafHost.')\n"
             + "\n"
             + "async def echo(update: Update, context: ContextTypes.DEFAULT_TYPE):\n"
             + "    if cooled_down(update.effective_user.id):\n"
-            + "        return  # spam guard: one answer per user per 0.5s\n"
+            + "        return  # rate limit: one answer per user per 0.5 seconds\n"
             + "    print('MSG ' + update.message.text[:80])\n"
             + "    await _reply(update, 'Hello from LeafHost. You said: ' + update.message.text)\n"
             + "\n"
@@ -1128,7 +1258,7 @@ public final class BotStore {
             + "    if message.author == client.user or message.author.bot:\n"
             + "        return\n"
             + "    if cooled_down(message.author.id):\n"
-            + "        return  # spam guard: one answer per user per 0.5s\n"
+            + "        return  # rate limit: one answer per user per 0.5 seconds\n"
             + "    print('MSG ' + message.content[:80])\n"
             + "    if message.content.startswith('!hello'):\n"
             + "        await message.channel.send('Hello from LeafHost (local phone hosting).')\n\n"
@@ -1373,18 +1503,322 @@ public final class BotStore {
             })();
             """;
 
-    private static final String PHP_TEMPLATE =
-            "<?php\n// LeafHost PHP bot. The PHP runtime module is coming; "
-            + "this file is saved and ready. Set BOT_TOKEN in the Env tab.\n"
-            + "$token = getenv('BOT_TOKEN');\n"
-            + "echo \"LeafHost PHP bot ready.\n\";\n";
+    // ---- PHP templates (bundled PHP CLI, stdlib + curl ext) --------------
+    // Secrets belong in the Env tab; getenv() reads them. vendor/ from
+    // Composer is loaded when present.
 
-    private static final String GO_TEMPLATE =
-            "package main\n\n// LeafHost Go bot. The Go runtime module is coming; "
-            + "this file is saved and ready. Set BOT_TOKEN in the Env tab.\n"
-            + "import (\"fmt\"; \"os\")\n\n"
-            + "func main() {\n	_ = os.Getenv(\"BOT_TOKEN\")\n"
-            + "	fmt.Println(\"LeafHost Go bot ready.\")\n}\n";
+    private static final String PHP_HEADER = """
+            <?php
+            // LeafHost PHP bot - runs locally on this phone.
+            // Secrets belong in the Env tab (.env): getenv('BOT_TOKEN').
+            declare(strict_types=1);
+            if (file_exists(__DIR__ . '/vendor/autoload.php')) {
+                require __DIR__ . '/vendor/autoload.php';
+            }
+            function env(string $key, string $default = ''): string {
+                $value = getenv($key);
+                return $value === false || $value === '' ? $default : $value;
+            }
+            function http_json(string $method, string $url, ?array $data = null): ?array {
+                $body = $data === null ? null : json_encode($data);
+                if (function_exists('curl_init')) {
+                    $ch = curl_init($url);
+                    curl_setopt_array($ch, [
+                        CURLOPT_RETURNTRANSFER => true,
+                        CURLOPT_CUSTOMREQUEST => $method,
+                        CURLOPT_TIMEOUT => 70,
+                        CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+                    ]);
+                    if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+                    $raw = curl_exec($ch);
+                    $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+                    curl_close($ch);
+                    if ($raw === false) return null;
+                } else {
+                    $ctx = stream_context_create(['http' => [
+                        'method' => $method,
+                        'header' => "Content-Type: application/json\r\n",
+                        'content' => $body ?? '',
+                        'timeout' => 70,
+                        'ignore_errors' => true,
+                    ]]);
+                    $raw = @file_get_contents($url, false, $ctx);
+                    $code = 0;
+                    if (isset($http_response_header[0])
+                            && preg_match('/\\s(\\d{3})\\s/', $http_response_header[0], $m)) {
+                        $code = (int) $m[1];
+                    }
+                    if ($raw === false) return null;
+                }
+                $decoded = json_decode((string) $raw, true);
+                if ($code === 409) {
+                    echo "WARN Conflict: another instance is polling this token; backing off\n";
+                }
+                return is_array($decoded) ? $decoded : null;
+            }
+            """;
+
+    private static final String TELEGRAM_PHP = PHP_HEADER + """
+            // Telegram bot (long polling, no Composer packages needed).
+            // Set BOT_TOKEN in the Env tab (token from @BotFather).
+            $token = env('BOT_TOKEN');
+            if ($token === '') {
+                fwrite(STDERR, "ERROR set BOT_TOKEN in the Env tab first (from @BotFather)\n");
+                exit(1);
+            }
+            $api = 'https://api.telegram.org/bot' . $token;
+            $offsetFile = __DIR__ . '/data/offset.txt';
+            @mkdir(dirname($offsetFile), 0777, true);
+            $offset = (int) @file_get_contents($offsetFile);
+            $cooldowns = [];
+            echo "OK Telegram PHP bot running\n";
+            while (true) {
+                $res = http_json('GET', $api . '/getUpdates?timeout=30&offset=' . $offset);
+                if ($res === null || empty($res['ok'])) {
+                    echo "WARN Telegram network error - weak/no internet? Polling keeps retrying.\n";
+                    sleep(5);
+                    continue;
+                }
+                foreach ($res['result'] as $update) {
+                    $offset = max($offset, (int) $update['update_id'] + 1);
+                    @file_put_contents($offsetFile, (string) $offset);
+                    $message = $update['message'] ?? null;
+                    if (!$message || !isset($message['text'])) continue;
+                    $chatId = $message['chat']['id'];
+                    $userId = (string) ($message['from']['id'] ?? $chatId);
+                    $now = microtime(true);
+                    if (($cooldowns[$userId] ?? 0) > $now - 0.5) continue;
+                    $cooldowns[$userId] = $now;
+                    $text = trim((string) $message['text']);
+                    echo 'MSG ' . substr($text, 0, 80) . "\n";
+                    $reply = $text === '/start'
+                        ? 'Welcome. This bot runs locally on a phone with LeafHost.'
+                        : 'Hello from LeafHost. You said: ' . $text;
+                    http_json('POST', $api . '/sendMessage',
+                        ['chat_id' => $chatId, 'text' => $reply]);
+                }
+            }
+            """;
+
+    private static final String DISCORD_PHP = PHP_HEADER + """
+            // Discord webhook bot. A webhook can send messages but cannot
+            // receive commands; for a full gateway bot use Composer
+            // packages in vendor/ or the Python/Node Discord templates.
+            // Set DISCORD_WEBHOOK_URL in the Env tab.
+            $webhook = env('DISCORD_WEBHOOK_URL');
+            if ($webhook === '') {
+                fwrite(STDERR, "ERROR set DISCORD_WEBHOOK_URL in the Env tab first\n");
+                exit(1);
+            }
+            http_json('POST', $webhook,
+                ['content' => 'LeafHost PHP bot is online.']);
+            echo "OK Discord PHP webhook bot running\n";
+            $n = 0;
+            while (true) {
+                sleep(60);
+                echo 'INFO tick ' . (++$n) . "\n";
+            }
+            """;
+
+    private static final String CUSTOM_PHP = PHP_HEADER + """
+            // Custom PHP bot: replace the tick loop with your own work.
+            echo "OK Custom PHP bot running\n";
+            $n = 0;
+            while (true) {
+                echo 'INFO tick ' . (++$n) . "\n";
+                sleep(5);
+            }
+            """;
+
+    // ---- Go templates (source; cross-compile to a binary named bot) ------
+
+    private static final String GO_README = """
+            # LeafHost Go bot
+
+            Go source cannot be compiled on the phone. Build an Android
+            binary on a computer with the Android NDK, then import the
+            binary as a file named `bot` (or zip it with this project).
+            LeafHost launches it through the system linker, so it must be
+            a position-independent Android executable. CGO is required
+            for DNS on Android (the pure-Go resolver needs
+            /etc/resolv.conf, which Android does not provide).
+
+            arm64-v8a (most phones):
+
+                CGO_ENABLED=1 GOOS=android GOARCH=arm64 \\
+                  CC=<ndk>/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang \\
+                  go build -buildmode=pie -o bot .
+
+            Other devices: GOARCH=arm (armeabi-v7a), amd64 (x86_64) or
+            386 (x86) with the matching NDK clang
+            (armv7a-linux-androideabi26-clang,
+            x86_64-linux-android26-clang, i686-linux-android26-clang).
+
+            Set BOT_TOKEN in the LeafHost Env tab. The binary reads it
+            from the environment; never hardcode it.
+            """;
+
+    private static final String TELEGRAM_GO = """
+            package main
+
+            // LeafHost Telegram Go bot (long polling, standard library).
+            // Cross-compile to a binary named bot; see README.md.
+            // Set BOT_TOKEN in the LeafHost Env tab (from @BotFather).
+            import (
+                "bytes"
+                "encoding/json"
+                "fmt"
+                "net/http"
+                "os"
+                "path/filepath"
+                "strconv"
+                "strings"
+                "time"
+            )
+
+            type tgUpdate struct {
+                UpdateID int64 `json:"update_id"`
+                Message  *struct {
+                    Text string `json:"text"`
+                    Chat struct {
+                        ID int64 `json:"id"`
+                    } `json:"chat"`
+                    From *struct {
+                        ID int64 `json:"id"`
+                    } `json:"from"`
+                } `json:"message"`
+            }
+
+            func main() {
+                token := os.Getenv("BOT_TOKEN")
+                if token == "" {
+                    fmt.Fprintln(os.Stderr, "ERROR set BOT_TOKEN in the Env tab first (from @BotFather)")
+                    os.Exit(1)
+                }
+                api := "https://api.telegram.org/bot" + token
+                client := &http.Client{Timeout: 70 * time.Second}
+                offsetFile := filepath.Join("data", "offset.txt")
+                _ = os.MkdirAll("data", 0o755)
+                var offset int64
+                if raw, err := os.ReadFile(offsetFile); err == nil {
+                    offset, _ = strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+                }
+                cooldowns := map[int64]time.Time{}
+                fmt.Println("OK Telegram Go bot running")
+                for {
+                    url := fmt.Sprintf("%s/getUpdates?timeout=30&offset=%d", api, offset)
+                    resp, err := client.Get(url)
+                    if err != nil {
+                        fmt.Println("WARN Telegram network error - weak/no internet? Polling keeps retrying.")
+                        time.Sleep(5 * time.Second)
+                        continue
+                    }
+                    var body struct {
+                        OK     bool       `json:"ok"`
+                        Result []tgUpdate `json:"result"`
+                    }
+                    err = json.NewDecoder(resp.Body).Decode(&body)
+                    resp.Body.Close()
+                    if err != nil || !body.OK {
+                        fmt.Println("WARN Telegram polling error; backing off")
+                        time.Sleep(5 * time.Second)
+                        continue
+                    }
+                    for _, update := range body.Result {
+                        if update.UpdateID+1 > offset {
+                            offset = update.UpdateID + 1
+                            _ = os.WriteFile(offsetFile,
+                                []byte(strconv.FormatInt(offset, 10)), 0o644)
+                        }
+                        if update.Message == nil || update.Message.Text == "" {
+                            continue
+                        }
+                        userID := update.Message.Chat.ID
+                        if update.Message.From != nil {
+                            userID = update.Message.From.ID
+                        }
+                        if time.Since(cooldowns[userID]) < 500*time.Millisecond {
+                            continue
+                        }
+                        cooldowns[userID] = time.Now()
+                        text := strings.TrimSpace(update.Message.Text)
+                        shown := text
+                        if len(shown) > 80 {
+                            shown = shown[:80]
+                        }
+                        fmt.Println("MSG " + shown)
+                        reply := "Hello from LeafHost. You said: " + text
+                        if text == "/start" {
+                            reply = "Welcome. This bot runs locally on a phone with LeafHost."
+                        }
+                        payload, _ := json.Marshal(map[string]any{
+                            "chat_id": update.Message.Chat.ID, "text": reply})
+                        r, err := client.Post(api+"/sendMessage",
+                            "application/json", bytes.NewReader(payload))
+                        if err == nil {
+                            r.Body.Close()
+                        }
+                    }
+                }
+            }
+            """;
+
+    private static final String DISCORD_GO = """
+            package main
+
+            // LeafHost Discord webhook Go bot. A webhook can send but
+            // cannot receive commands. Cross-compile to a binary named
+            // bot; see README.md. Set DISCORD_WEBHOOK_URL in the Env tab.
+            import (
+                "bytes"
+                "encoding/json"
+                "fmt"
+                "net/http"
+                "os"
+                "time"
+            )
+
+            func main() {
+                webhook := os.Getenv("DISCORD_WEBHOOK_URL")
+                if webhook == "" {
+                    fmt.Fprintln(os.Stderr, "ERROR set DISCORD_WEBHOOK_URL in the Env tab first")
+                    os.Exit(1)
+                }
+                payload, _ := json.Marshal(map[string]string{
+                    "content": "LeafHost Go bot is online."})
+                resp, err := http.Post(webhook, "application/json",
+                    bytes.NewReader(payload))
+                if err != nil {
+                    fmt.Fprintln(os.Stderr, "ERROR webhook send failed:", err)
+                    os.Exit(1)
+                }
+                resp.Body.Close()
+                fmt.Println("OK Discord Go webhook bot running")
+                for n := 1; ; n++ {
+                    time.Sleep(60 * time.Second)
+                    fmt.Println("INFO tick", n)
+                }
+            }
+            """;
+
+    private static final String CUSTOM_GO = """
+            package main
+
+            // LeafHost custom Go bot. Cross-compile to a binary named
+            // bot; see README.md.
+            import (
+                "fmt"
+                "time"
+            )
+
+            func main() {
+                fmt.Println("OK Custom Go bot running")
+                for n := 1; ; n++ {
+                    fmt.Println("INFO tick", n)
+                    time.Sleep(5 * time.Second)
+                }
+            }
+            """;
 
     private static final String JAVA_TEMPLATE =
             "LeafHost Java bot.\n\nImport a dex jar (bot.jar containing classes.dex) "

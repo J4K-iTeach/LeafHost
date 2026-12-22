@@ -474,11 +474,11 @@ public final class PipInstaller {
             }
             if (sawRequiresPython && !sawNativeOnly) {
                 throw new Exception("pip: " + name + " needs Python " + lastRequiresPython
-                        + " (LeafHost runs Python 3.13). Try an older/newer version, e.g. "
+                        + " (LeafHost runs Python " + BuildConfig.PYTHON_VERSION + "). Try an older/newer version, e.g. "
                         + name + "==<version>.");
             }
             throw new Exception("pip: " + name + " is a native package with no pure-Python "
-                    + "build for Android/Python 3.13, so it cannot be installed at runtime. "
+                    + "build for Android/Python " + BuildConfig.PYTHON_VERSION + ", so it cannot be installed at runtime. "
                     + "It must be bundled into LeafHost at build time; request it from "
                     + "J4K iTeach support.");
         }
@@ -933,7 +933,7 @@ public final class PipInstaller {
         String nativeReason = nativeSdistReason(rel);
         if (nativeReason != null) {
             throw new Exception("pip: " + name + " is a native package (" + nativeReason
-                    + ") with no pure-Python build for Android/Python 3.13, so it cannot "
+                    + ") with no pure-Python build for Android/Python " + BuildConfig.PYTHON_VERSION + ", so it cannot "
                     + "be installed at runtime. It must be bundled into LeafHost at build "
                     + "time; request it from J4K iTeach support.");
         }
@@ -1178,7 +1178,7 @@ public final class PipInstaller {
         if (s.isEmpty() || s.equalsIgnoreCase("null")) return true;
         // Unparseable spec (no version number): do not block the install.
         if (!s.matches(".*[0-9].*")) return true;
-        return satisfies("3.13.0", s);
+        return satisfies(BuildConfig.PYTHON_VERSION + ".0", s);
     }
 
     static int compareVersions(String a, String b) {
@@ -1237,7 +1237,7 @@ public final class PipInstaller {
     // ------------------------------------------------------------- markers
 
     /**
-     * Environment markers for Android + CPython 3.13 (sys.platform is
+     * Environment markers for Android + this build's CPython version (sys.platform is
      * "android", os.name "posix"). Supports and/or/parentheses and the
      * common variables; unknown comparisons pass so a dependency is
      * attempted rather than silently dropped.
@@ -1308,15 +1308,15 @@ public final class PipInstaller {
                 if (op.equals("==")) return extras.contains(normalize(value));
                 if (op.equals("!=")) return !extras.contains(normalize(value));
                 return true;
-            case "python_version": actual = "3.13"; break;
-            case "python_full_version": actual = "3.13.0"; break;
+            case "python_version": actual = BuildConfig.PYTHON_VERSION; break;
+            case "python_full_version": actual = BuildConfig.PYTHON_VERSION + ".0"; break;
             case "sys_platform": actual = "android"; break;
             case "platform_system": actual = "Android"; break;
             case "os_name": actual = "posix"; break;
             case "platform_machine": actual = "aarch64"; break;
             case "platform_python_implementation":
             case "implementation_name": actual = "CPython"; break;
-            case "implementation_version": actual = "3.13.0"; break;
+            case "implementation_version": actual = BuildConfig.PYTHON_VERSION + ".0"; break;
             default: return true;
         }
         boolean versionVar = var.contains("version");
@@ -1404,7 +1404,7 @@ public final class PipInstaller {
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(90000);
             conn.setInstanceFollowRedirects(false);
-            conn.setRequestProperty("User-Agent", "LeafHost/0.4.8 (Android; pip installer)");
+            conn.setRequestProperty("User-Agent", "LeafHost/0.6.0 (Android; pip installer)");
             conn.setRequestProperty("Accept", json ? "application/json" : "*/*");
             int code = conn.getResponseCode();
             if (code >= 300 && code < 400) {

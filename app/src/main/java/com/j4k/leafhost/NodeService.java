@@ -119,8 +119,16 @@ public class NodeService extends Service {
                 int code = NodeBridge.startNodeWithArguments(new String[]{
                         "node", "--max-old-space-size=" + heapMb,
                         supervisor, getFilesDir().getAbsolutePath()});
-                appendLog("leafhost", code == 0 ? "INFO" : "ERROR",
-                        "Node engine exited with code " + code);
+                if (code == -2) {
+                    appendLog("leafhost", "ERROR",
+                            "Node.js is not available on this device architecture ("
+                            + (Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "unknown")
+                            + "). JavaScript/TypeScript bots need arm64-v8a, armeabi-v7a "
+                            + "or x86_64; Python and Java bots still work here.");
+                } else {
+                    appendLog("leafhost", code == 0 ? "INFO" : "ERROR",
+                            "Node engine exited with code " + code);
+                }
             } catch (Throwable t) {
                 appendLog("leafhost", "ERROR", "Node engine failed to start: " + t);
             }

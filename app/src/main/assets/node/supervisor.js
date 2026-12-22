@@ -15,11 +15,14 @@
  * exported stop() when it provides one (the Telegraf template stops
  * polling, the discord.js template destroys the client) and keeps the
  * bot in a `stopping` set until that hook settles (bounded 5s), so a
- * new instance can never start while the old one still polls. Honest limit: bots share this in-process Node runtime, so
- * arbitrary user code that ignores shouldStop() and exports no stop()
- * cannot be force-killed from here; its timers/promises may keep
- * running until they finish. Force stop kills the whole :node
- * process from the main process.
+ * new instance can never start while the old one still polls. Timers
+ * created by a bot (setTimeout/setInterval) are tracked per instance
+ * and cleared on stop, so interval bots stop even without a stop()
+ * hook. Honest limit: bots share this in-process Node runtime, so a
+ * promise or network operation already in flight cannot be cancelled
+ * from here; it finishes on its own and its generation is stale, so
+ * it cannot restart or replace the new instance. Restarting the Node
+ * engine kills the whole :node process from the main process.
  */
 const fs = require('fs');
 const path = require('path');
@@ -53,19 +56,30 @@ function flushLogs() {
   if (!logBuffer.length && !logDropped) return;
   const lines = logBuffer.splice(0, logBuffer.length);
   if (logDropped > 0) {
-    lines.push('leafhost\tWARN\tLog spam guard: ' + logDropped +
-      ' extra log lines sampled (bots keep running)');
+    lines.push('leafhost\tWARN\tLog rate limit: ' + logDropped +
+      ' additional lines were sampled. Bots continue to run.');
     logDropped = 0;
   }
   try { fs.appendFileSync(LOGFILE, lines.join('\n') + '\n'); } catch (e) {}
 }
-setInterval(flushLogs, 100);
+setInterval(flushLogs, 25); // ERROR flushes immediately in log()
 function log(botId, level, message) {
   let msg = clean(message);
-  const prefixes = ['OK ', 'MSG ', 'WARN ', 'DB ', 'ERROR ', 'INFO '];
-  for (const pre of prefixes) {
-    if (msg.startsWith(pre)) { level = pre.trim(); msg = msg.slice(pre.length); break; }
+  // One formal format: strip any timestamp/level the bot printed
+  // itself so LeafHost never duplicates them, e.g.
+  // "[22:56:52] [INFO] Tick" becomes "Tick" at INFO.
+  for (let i = 0; i < 4; i++) {
+    const before = msg;
+    msg = msg.replace(/^\[?(?:\d{4}-\d{2}-\d{2}[T ])?\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\]?\s*(?:[-|]\s*)?/, '');
+    const m = msg.match(/^\[?(INFO|WARN|WARNING|ERROR|OK|MSG|DB|DEBUG|TRACE)\]?(?:\s*[:\-|]\s*|\s+)(?=\S)/);
+    if (m) {
+      level = m[1] === 'WARNING' ? 'WARN'
+        : (m[1] === 'DEBUG' || m[1] === 'TRACE') ? 'INFO' : m[1];
+      msg = msg.slice(m[0].length);
+    }
+    if (msg === before) break;
   }
+  if (!msg) return;
   const now = Date.now();
   const key = botId + '|' + level + '|' + msg;
   const prev = lastLogByKey.get(key);
@@ -151,6 +165,22 @@ global.leafhost = {
 };
 
 let desiredSet = new Set();
+// Per-instance timer tracking: timers created inside a bot's async
+// context are registered to that instance and cleared on stop.
+const origSetTimeout = setTimeout, origSetInterval = setInterval;
+const origClearTimeout = clearTimeout, origClearInterval = clearInterval;
+function trackTimer(id) {
+  const store = als.getStore();
+  if (store) {
+    const st = running.get(store.botId);
+    if (st && st.gen === store.gen) st.timers.add(id);
+  }
+  return id;
+}
+global.setTimeout = (fn, ms, ...args) => trackTimer(origSetTimeout(fn, ms, ...args));
+global.setInterval = (fn, ms, ...args) => trackTimer(origSetInterval(fn, ms, ...args));
+global.clearTimeout = id => { origClearTimeout(id); };
+global.clearInterval = id => { origClearInterval(id); };
 function fileFromCommand(cmd) {
   for (const tok of String(cmd || '').trim().split(/\s+/)) {
     const s = tok.replace(/["']/g, '').replace(/^\.\//, '');
@@ -243,6 +273,15 @@ function stopBot(botId) {
   // startBot refuses meanwhile: total polling cancel before any restart.
   running.delete(botId);
   stopping.add(botId);
+  // Clear every timer this instance created: interval/timeout bots
+  // stop here even when they export no stop() hook.
+  if (st.timers) {
+    for (const id of st.timers) {
+      origClearTimeout(id);
+      origClearInterval(id);
+    }
+    st.timers.clear();
+  }
   writeState();
   let settled = false;
   const done = () => {
@@ -251,8 +290,9 @@ function stopBot(botId) {
     stopping.delete(botId);
     clearBotCache(st.dir);
     writeState();
+    schedulePoll(); // desired bot (restart) starts at once, not on poll
   };
-  const timer = setTimeout(done, 5000);
+  const timer = origSetTimeout(done, 5000);
   if (timer.unref) timer.unref();
   if (typeof st.stopHook === 'function') {
     try {
@@ -261,22 +301,22 @@ function stopBot(botId) {
       const p = als.run({ botId, env: st.env, dir: st.dir, gen: st.gen },
         () => st.stopHook());
       if (p && typeof p.then === 'function') {
-        p.then(() => { clearTimeout(timer); done(); },
+        p.then(() => { origClearTimeout(timer); done(); },
                e => {
                  log(botId, 'WARN',
                    'Bot stop function reported an error: ' + (e && e.message));
-                 clearTimeout(timer); done();
+                 origClearTimeout(timer); done();
                });
       } else {
-        clearTimeout(timer); done();
+        origClearTimeout(timer); done();
       }
     } catch (e) {
       log(botId, 'WARN', 'Bot stop function reported an error: ' +
         (e && e.message));
-      clearTimeout(timer); done();
+      origClearTimeout(timer); done();
     }
   } else {
-    clearTimeout(timer); done();
+    origClearTimeout(timer); done();
   }
   return true;
 }
@@ -289,11 +329,11 @@ function startBot(botId) {
   const env = readEnv(dir);
   const gen = ++nextGen;
   const st = { startedAt: Date.now(), restarts: 0, env, dir, gen,
-    file: entry.file, stopHook: null };
+    file: entry.file, stopHook: null, timers: new Set() };
   running.set(botId, st);
   delete errors[botId];
   writeState();
-  log(botId, 'INFO', 'Node bot starting (' + path.relative(dir, entry.file) + ')');
+  log(botId, 'INFO', 'Node bot started (' + path.relative(dir, entry.file) + ').');
   als.run({ botId, env, dir, gen }, () => {
     try {
       for (const k of Object.keys(env)) process.env[k] = env[k];
@@ -336,13 +376,19 @@ function botCrashed(botId, e, gen) {
   const restarts = st ? st.restarts : 0;
   running.delete(botId);
   if (st) clearBotCache(st.dir);
-  errors[botId] = String(e && e.message ? e.message : e);
-  log(botId, 'ERROR', 'Bot crashed: ' + errors[botId]);
+  errors[botId] = String(e && e.stack ? e.stack : (e && e.message ? e.message : e));
+  // Full stack trace, one formal ERROR line per frame, so Copy error
+  // in the app captures the complete crash.
+  for (const line of errors[botId].split('\n')) {
+    if (line.trim()) log(botId, 'ERROR', line);
+  }
   writeState();
   if (desiredSet.has(botId) && restarts < 5) {
     const delay = Math.min(60, Math.pow(2, restarts + 1)) * 1000;
-    log(botId, 'WARN', 'Auto-restart ' + (restarts + 1) + '/5 in ' + (delay / 1000) + 's');
-    setTimeout(() => {
+    log(botId, 'WARN', 'Bot crashed. Automatic restart ' + (restarts + 1) +
+      ' of 5 in ' + (delay / 1000) + ' seconds. Use Copy error in Logs ' +
+      'to copy the full error.');
+    origSetTimeout(() => {
       if (!desiredSet.has(botId)) return;
       // Already running again (manual start/restart beat the backoff):
       // do not restart it a second time.
@@ -364,8 +410,29 @@ process.on('unhandledRejection', e => {
   else log('leafhost', 'ERROR', 'Node unhandled rejection: ' + String(e));
 });
 
+let pollTimer = null;
+function schedulePoll(delayMs) {
+  if (pollTimer) return; // debounce bursts of file events into one poll
+  pollTimer = origSetTimeout(() => { pollTimer = null; poll(); },
+    delayMs == null ? 5 : delayMs);
+  if (pollTimer.unref) pollTimer.unref();
+}
 function poll() {
-  const desired = readJson(DESIRED, { bots: [] });
+  let desired;
+  try {
+    desired = JSON.parse(fs.readFileSync(DESIRED, 'utf8'));
+  } catch (e) {
+    if (fs.existsSync(DESIRED)) {
+      // Half-written desired file (watch fired mid-write): keep the
+      // previous desired set, never read it as "stop everything",
+      // and retry shortly. The fallback poll covers a corrupt file.
+      try {
+        if (Date.now() - fs.statSync(DESIRED).mtimeMs < 1000) schedulePoll(25);
+      } catch (ignored) {}
+      return;
+    }
+    desired = { bots: [] };
+  }
   if (desired.perf) perfMode = desired.perf;
   desiredSet = new Set(desired.bots || []);
   // Restart markers first: stop the old instance totally; the fresh
@@ -375,7 +442,7 @@ function poll() {
     const marker = path.join(BOTS, id, '.restart');
     if (fs.existsSync(marker)) {
       try { fs.unlinkSync(marker); } catch (e) {}
-      log(id, 'INFO', 'Restarting bot');
+      log(id, 'INFO', 'Restarting bot.');
       stopBot(id);
     }
   }
@@ -391,10 +458,39 @@ function poll() {
     }
   }
 }
-log('leafhost', 'OK', 'Node ' + process.version + ' engine ready');
+// Event-driven desired/marker changes (V0.5.1): watch the files
+// directory for node-desired.json (written atomically by the main
+// process) and the bots tree for .restart/.stop markers, so start,
+// stop and restart react in milliseconds instead of on a 100ms poll.
+// fs.watch recursive is supported on Linux/Android; any watcher
+// failure leaves the slower fallback poll in charge. writeState is
+// already called immediately on every start/stop/crash/hook settle.
+let botsWatcher = null;
+function setupWatchers() {
+  try {
+    const w = fs.watch(FILES, (event, filename) => {
+      if (!filename || filename === 'node-desired.json') schedulePoll();
+    });
+    if (w.unref) w.unref();
+    w.on('error', () => {});
+  } catch (e) {}
+  if (!botsWatcher) {
+    try {
+      botsWatcher = fs.watch(BOTS, { recursive: true }, (event, filename) => {
+        if (filename && /(^|[\\/])\.(restart|stop)$/.test(filename)) {
+          schedulePoll();
+        }
+      });
+      if (botsWatcher.unref) botsWatcher.unref();
+      botsWatcher.on('error', () => { botsWatcher = null; });
+    } catch (e) { botsWatcher = null; }
+  }
+}
+log('leafhost', 'OK', 'Node ' + process.version + ' engine ready.');
 writeState();
 poll();
-setInterval(poll, 100);
+setupWatchers();
+setInterval(() => { if (!botsWatcher) setupWatchers(); poll(); }, 250);
 setInterval(writeState, 2000);
 // Keep event loop alive even with zero bots.
 setInterval(() => {}, 60000);

@@ -19,12 +19,18 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Pattern;
 
 /**
- * Live logs, spam-proof: capped ring buffer, identical-line coalescing
- * with repeat counts, per-bot rate sampling for unique-line floods
- * (ERROR lines are never sampled away), and buffered async file writes
- * so a bot printing in a tight loop cannot freeze the UI, fill storage
- * or drain the battery through disk I/O. Tokens are masked before logs
- * reach UI or disk.
+ * Live logs: one formal format everywhere, "HH:mm:ss LEVEL message".
+ * User code that prints its own timestamp or level (for example
+ * "[22:56:52] [INFO] Tick") is normalized so the timestamp and level
+ * are never duplicated. Multi-line output such as a Python traceback
+ * is preserved as one readable error block with indentation intact.
+ *
+ * Spam-proof: capped ring buffer, identical-line coalescing with
+ * accurate repeat counts, per-bot rate sampling for unique-line
+ * floods (ERROR lines are never sampled away), and buffered async
+ * file writes so a bot printing in a tight loop cannot freeze the UI,
+ * fill storage or drain the battery through disk I/O. Tokens and
+ * secrets are masked before logs reach the UI or disk.
  */
 public final class LogStore {
     private LogStore() {}
@@ -103,10 +109,95 @@ public final class LogStore {
         return s.toLowerCase(Locale.US).contains(needle);
     }
 
+    // Leading date/time printed by user code, e.g. "[22:56:52] ",
+    // "22:56:52 ", "2026-12-22 22:56:52 ", "2026-12-22T22:56:52.123 ".
+    private static final Pattern LEADING_TIME = Pattern.compile(
+            "^\\[?(?:\\d{4}-\\d{2}-\\d{2}[T ])?\\d{1,2}:\\d{2}:\\d{2}"
+            + "(?:\\.\\d+)?\\]?\\s*(?:[-|]\\s*)?");
+    // Leading level printed by user code, e.g. "[INFO] ", "INFO ",
+    // "ERROR: ", "WARN - ". Uppercase only, so ordinary sentences are
+    // not mangled.
+    private static final Pattern LEADING_LEVEL = Pattern.compile(
+            "^\\[?(INFO|WARN|WARNING|ERROR|OK|MSG|DB|DEBUG|TRACE)\\]?"
+            + "(?:\\s*[:\\-|]\\s*|\\s+)(?=\\S)");
+    // Leading emoji / pictographs: formal logs carry no emoji.
+    private static final Pattern LEADING_EMOJI = Pattern.compile(
+            "^(?:[\\u2600-\\u27BF\\uFE0F]|\\uD83C[\\uDF00-\\uDFFF]"
+            + "|\\uD83D[\\uDC00-\\uDEFF]|\\uD83E[\\uDD00-\\uDDFF])+\\s*");
+
+    /**
+     * Normalize one raw log line to {level, message}: strip any
+     * timestamp/level the bot printed itself (repeatedly, for lines
+     * like "[22:56:52] [INFO] Tick"), promote an explicit level, and
+     * otherwise keep the caller's level. An explicit WARN from stderr
+     * stays WARN; a traceback is always ERROR. Message content after
+     * the prefixes is preserved exactly.
+     */
+    public static String[] normalize(String level, String message) {
+        String lvl = level == null ? "INFO" : level.toUpperCase(Locale.US);
+        if ("WARNING".equals(lvl)) lvl = "WARN";
+        if ("DEBUG".equals(lvl) || "TRACE".equals(lvl)) lvl = "INFO";
+        String msg = message == null ? "" : message;
+        // Preserve indentation of traceback/code lines: only normalize
+        // lines that start at column zero.
+        if (!msg.startsWith(" ") && !msg.startsWith("\t")) {
+            msg = LEADING_EMOJI.matcher(msg).replaceFirst("");
+            for (int i = 0; i < 4; i++) {
+                String before = msg;
+                msg = LEADING_TIME.matcher(msg).replaceFirst("");
+                java.util.regex.Matcher lm = LEADING_LEVEL.matcher(msg);
+                if (lm.find()) {
+                    String found = lm.group(1);
+                    if ("WARNING".equals(found)) found = "WARN";
+                    if ("DEBUG".equals(found) || "TRACE".equals(found)) {
+                        found = "INFO";
+                    }
+                    lvl = found;
+                    msg = msg.substring(lm.end());
+                }
+                if (msg.equals(before)) break;
+            }
+        }
+        if (msg.startsWith("Traceback (most recent call last)")) {
+            lvl = "ERROR";
+        }
+        return new String[]{lvl, msg};
+    }
+
     public static void add(String botId, String level, String message) {
+        String raw = message == null ? "" : message;
+        if (raw.indexOf('\n') >= 0) {
+            // Multi-line block (traceback, stack trace): keep every
+            // line, in order, with indentation. Only the first line is
+            // prefix-normalized; the rest are preserved as printed.
+            String[] lines = raw.split("\n", -1);
+            for (int i = 0; i < lines.length; i++) {
+                String line = lines[i].endsWith("\r")
+                        ? lines[i].substring(0, lines[i].length() - 1)
+                        : lines[i];
+                if (line.trim().isEmpty()) continue;
+                if (i == 0) addSingle(botId, level, line, true);
+                else addSingle(botId, level, line, false);
+            }
+            return;
+        }
+        addSingle(botId, level, raw, true);
+    }
+
+    private static void addSingle(String botId, String level, String message,
+                                  boolean normalizePrefixes) {
         String bot = botId == null ? "leafhost" : botId;
-        String lvl = level == null ? "INFO" : level;
-        String msg = mask(message);
+        String lvl;
+        String msg;
+        if (normalizePrefixes) {
+            String[] n = normalize(level, message);
+            lvl = n[0];
+            msg = mask(n[1]);
+        } else {
+            lvl = level == null ? "INFO" : level;
+            msg = mask(message);
+        }
+        if (msg.trim().isEmpty()) return;
         if (msg.length() > MAX_MESSAGE) msg = msg.substring(0, MAX_MESSAGE) + "...";
         // Runner/supervisor may deliver pre-coalesced "line (xN)":
         // fold the count into the entry so repeats keep accumulating.
@@ -175,9 +266,10 @@ public final class LogStore {
         if (w == null || now - w[0] >= 1000) {
             if (w != null && w[2] > 0) {
                 Entry summary = new Entry(now, bot, "WARN",
-                        "Log spam guard: " + w[2]
-                                + " extra log lines sampled in the last second "
-                                + "(bot keeps running; identical lines show as xN)");
+                        "Log rate limit: " + w[2]
+                                + " additional lines were sampled in the "
+                                + "last second. The bot continues to run; "
+                                + "identical lines are shown with a repeat count.");
                 ENTRIES.addLast(summary);
                 while (ENTRIES.size() > CAP) { Entry d = ENTRIES.pollFirst(); if (d != null) d.inBuffer = false; }
                 enqueueFile(summary);
@@ -309,6 +401,57 @@ public final class LogStore {
 
     public static void addListener(Listener l) { LISTENERS.add(l); }
     public static void removeListener(Listener l) { LISTENERS.remove(l); }
+
+    /** Most recent entries for one bot (or all), oldest first. */
+    public static List<Entry> lastEntries(String botIdOrNull, int max) {
+        List<Entry> all = snapshot(botIdOrNull);
+        if (all.size() <= max) return all;
+        return new ArrayList<>(all.subList(all.size() - max, all.size()));
+    }
+
+    /**
+     * Latest error block: the most recent ERROR entry plus the
+     * contiguous ERROR lines around it (a traceback), oldest first.
+     * Empty when the bot has no recorded error.
+     */
+    public static List<Entry> latestErrorBlock(String botIdOrNull) {
+        List<Entry> all = snapshot(botIdOrNull);
+        int end = -1;
+        for (int i = all.size() - 1; i >= 0; i--) {
+            if ("ERROR".equals(all.get(i).level)) { end = i; break; }
+        }
+        List<Entry> out = new ArrayList<>();
+        if (end < 0) return out;
+        int start = end;
+        while (start > 0 && "ERROR".equals(all.get(start - 1).level)
+                && all.get(start - 1).botId.equals(all.get(end).botId)) {
+            start--;
+        }
+        for (int i = start; i <= end; i++) out.add(all.get(i));
+        return out;
+    }
+
+    /**
+     * {totalLines, errorLinesSince} for one bot without copying the
+     * ring. Repeat counts are included, so coalesced spam still counts
+     * as the lines the bot actually printed. Lines are those still in
+     * memory (capped ring), which the health card labels as such.
+     */
+    public static long[] stats(String botId, long errorsSinceMs) {
+        long lines = 0;
+        long errors = 0;
+        synchronized (ENTRIES) {
+            for (Entry e : ENTRIES) {
+                if (botId != null && !botId.equals(e.botId)) continue;
+                int repeat = Math.max(1, e.repeat);
+                lines += repeat;
+                if ("ERROR".equals(e.level) && e.time >= errorsSinceMs) {
+                    errors += repeat;
+                }
+            }
+        }
+        return new long[]{lines, errors};
+    }
 
     public static int levelColor(String level) {
         if ("OK".equals(level)) return 0xFF34D399;
