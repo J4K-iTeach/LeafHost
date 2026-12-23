@@ -169,12 +169,12 @@ changelog file per release under `changelogs/`, named by Android
 
 ## CI workflow and release APK set — `.github/workflows/build-leafhost.yml`
 
-The workflow builds five configurations in a matrix and publishes six APK
+The workflow builds five configurations in a matrix and publishes five APK
 files to the `leafhost-latest` release:
 
 | Matrix build | ABIs | Python | Published file |
 |---|---|---|---|
-| `LeafHost-arm64-v8a.apk` | arm64-v8a | 3.13 | `LeafHost-arm64-v8a.apk`, plus an identical copy as `LeafHost.apk` (recommended) |
+| `LeafHost-arm64-v8a.apk` | arm64-v8a | 3.13 | `LeafHost-arm64-v8a.apk` (recommended) |
 | `LeafHost-armeabi-v7a.apk` | armeabi-v7a | 3.11 | `LeafHost-armeabi-v7a.apk` |
 | `LeafHost-x86.apk` | x86 | 3.11 | `LeafHost-x86.apk` (Python/Java only; no x86 Node upstream) |
 | `LeafHost-x86_64.apk` | x86_64 | 3.13 | `LeafHost-x86_64.apk` |
@@ -185,7 +185,7 @@ SHA-256-verifies nodejs-mobile v18.20.4, installs the NDK and CMake,
 syntax-checks `runner.py` and `supervisor.js`, fetches and verifies the
 PHP closure for the matrix ABIs (`tools/fetch-php.py`, failing closed on
 any missing package), and builds a permanently
-signed release APK. The release job verifies that all six APK files exist
+signed release APK. The release job verifies that all five APK files exist
 before publishing them with `docs/RELEASE_NOTES.md` as the release notes.
 
 Permanent signing uses four GitHub Secrets, referenced by name only:

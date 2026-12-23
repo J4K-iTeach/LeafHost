@@ -5,40 +5,18 @@
 
 <p align="center">
   <a href="https://github.com/J4K-iTeach/LeafHost/releases/tag/leafhost-latest"><img src="https://img.shields.io/badge/release-leafhost--latest-brightgreen" alt="GitHub release: leafhost-latest"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a><img src="https://img.shields.io/badge/Android-8%2B%20(API%2026)-green" alt="Android 8+ (API 26)"><img src="https://img.shields.io/badge/ABI-all%20architectures-lightgrey" alt="all architectures: arm64-v8a, armeabi-v7a, x86, x86_64, universal"><img src="https://img.shields.io/badge/version-0.6.0%20BETA-orange" alt="Version 0.6.0 BETA">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a><img src="https://img.shields.io/badge/Android-8%2B%20(API%2026)-green" alt="Android 8+ (API 26)"><img src="https://img.shields.io/badge/ABI-all%20architectures-lightgrey" alt="all architectures: arm64-v8a, armeabi-v7a, x86, x86_64, universal"><img src="https://img.shields.io/badge/version-0.6.0-brightgreen" alt="Version 0.6.0">
 </p>
 
 <p align="center"><strong>Run Telegram and Discord bots on your own phone — no cloud hosting bill, no login.</strong></p>
 
-LeafHost is a local bot-hosting app for Android. Your bots run on your
-device, using its CPU, RAM, storage, battery and internet connection, instead
-of a rented server. Create a bot from a template or import your own code,
-install packages in-app, press **Start**, and watch formal live logs with Copy error — all on the
-phone in your hand. Bots can also receive **webhooks** and serve a small
-**website** through a public address, with health monitoring, crash
-auto-fix and optional alerts (off by default).
+LeafHost is a local bot-hosting app for Android. Create or import a bot,
+install its packages in-app, press **Start**, and monitor it with formal
+live logs — all on your own phone, with webhooks, website hosting, health
+monitoring, and crash auto-fix included.
 
 **[Changelog](CHANGELOG.md)** · **[Project structure](docs/STRUCTURE.md)** ·
 **[Release notes](docs/RELEASE_NOTES.md)**
-
-> [!WARNING]
-> **BETA — V0.6.0**
->
-> - LeafHost is in beta. Expect rough edges and please report bugs with your
->   device model, Android version and the bot's log output.
-> - **Phone test pending:** the current build still needs confirmation on the
->   maintainer's Samsung A05. Do not treat a successful CI build as proof it
->   runs correctly on a real device yet.
-> - **Relay connected (V0.4.7):** the app registers its LeafHost ID on
->   launch, syncs disclosed activity metadata and queued bug reports,
->   and sends a silent 60-second heartbeat (running-bot count, app
->   version, platform) while the app/foreground service is alive, so
->   the Owner/Moderators see users online. The Owner/Moderators may
->   also queue moderation commands (file list/view, logs, remote
->   start/stop/restart; file edit is Owner-only with an on-device
->   backup) and follow masked live-log tails of running bots, as
->   disclosed in the Privacy Policy. Bot tokens and env secrets are
->   never uploaded. See [Privacy and moderation](#privacy-and-moderation).
 
 ## Screenshots
 
@@ -64,7 +42,7 @@ auto-fix and optional alerts (off by default).
 | Resources | Fixed plan limits | Your phone's CPU, RAM and storage |
 | Best for | Production bots that must never sleep | Personal, learning and small community bots |
 
-### 24/7 on your phone — honest limits
+### 24/7 on your phone
 
 Started bots are designed to run 24/7 while your phone is on: closing or
 swiping LeafHost away from Recents does **not** stop them. A foreground
@@ -104,7 +82,7 @@ built to keep working when users spam commands:
   (less battery/heat). Home shows CPU cores, LeafHost RAM use and
   thermal state, with a warning when the phone is hot or nearly flat.
 
-Honest limits still apply: your phone's CPU, RAM, battery, heat and
+Your phone's CPU, RAM, battery, heat and
 internet connection are the ceiling, and Telegram (about 30
 messages/second per bot) and Discord enforce their own API rate limits
 no matter where the bot runs. LeafHost queues and cools down under those
@@ -206,7 +184,7 @@ with no download at all:
 `requests` · `httpx` · `aiohttp` · `python-telegram-bot` · `beautifulsoup4` ·
 `python-dotenv` · `schedule`
 
-### Package limits (stated plainly)
+### Package limits
 
 - **aiogram cannot run** — it needs the native `pydantic-core` module and
   there is no Chaquopy Android wheel for it yet.
@@ -225,12 +203,11 @@ with no download at all:
    **https://github.com/J4K-iTeach/LeafHost/releases/tag/leafhost-latest**
 2. Download the APK for your device architecture (table below) and install
    it (allow "install unknown apps" for your browser/file manager when
-   Android asks). **Not sure? Download `LeafHost.apk`.**
+   Android asks). **Not sure? Download `LeafHost-arm64-v8a.apk`.**
 
    | File | Device | Python | Node.js |
    |---|---|---|---|
-   | `LeafHost.apk` | **Recommended** — modern phones (arm64-v8a) | 3.13 | Yes |
-   | `LeafHost-arm64-v8a.apk` | Same recommended build | 3.13 | Yes |
+   | `LeafHost-arm64-v8a.apk` | **Recommended** — modern phones (arm64-v8a) | 3.13 | Yes |
    | `LeafHost-armeabi-v7a.apk` | Older 32-bit ARM phones (armv7) | 3.11 | Yes |
    | `LeafHost-x86.apk` | 32-bit x86 emulators | 3.11 | No — no x86 `libnode` upstream; Python/Java only |
    | `LeafHost-x86_64.apk` | 64-bit emulators / Chromebooks | 3.13 | Yes |
@@ -432,7 +409,6 @@ LeafHost/
 - [x] In-app pip, npm and Maven package installers
 - [x] Backup that survives uninstall (SAF), permissions onboarding
 - [x] Permanent signing so updates install over previous versions
-- [ ] Confirm V0.3.2 on the maintainer's Samsung A05 (phone test)
 - [x] Deploy the private moderation relay and connect `RELAY_URL` (V0.4.6, with launch register/sync + 60s heartbeat)
 - [x] Moderation command queue + live logs (V0.4.7, relay + user app; Admin UI follows)
 - [x] PHP runtime (Termux closure bundled in CI, all four ABIs; wizard shows Ready only when bundled)
