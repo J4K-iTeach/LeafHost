@@ -12,6 +12,14 @@ different date is stated, the versions below were prepared on **2026-12-22**.
 > phone; a successful CI build is not, by itself, proof that every change
 > works correctly on a real device.
 
+## V0.6.3 — 2026-12-23
+
+### Removed
+
+- **Webhook tunnel.** The per-bot webhook card, public webhook address,
+  and relay webhook receiver are removed. Website hosting on the
+  user's own domain remains.
+
 ## V0.6.2 — 2026-12-23
 
 ### Added

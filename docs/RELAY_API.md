@@ -89,7 +89,7 @@ per review id:
 - The relay must also reject env/secret files server-side if present.
 - This is disclosed in PRIVACY.md / TERMS.md and accepted on first run.
 
-## Webhook and website tunnel (V0.6.0, user-enabled)
+## Website tunnel (V0.6.0, user-enabled)
 
 Optional per-bot public addresses, enabled by the user in the app. Both
 use the same device tunnel: the phone long-polls the relay and answers
@@ -98,19 +98,17 @@ token and environment values never appear in an address.
 
 | Method | Path | Contract |
 |---|---|---|
-| POST | `/hook/:leafHostId/:botId/:secret` | Public webhook receiver. Body capped at 256 KB, queued for the device, held a maximum of 10 minutes, then expired. The device long-polls, acknowledges delivery, and forwards the payload to the bot on `127.0.0.1`. Payloads are not read by the Owner/Moderators in normal operation. |
 | ANY | `/site/:leafHostId/:botId/:secret/*path` | Public website address. The request is held on the relay only briefly (about 20 seconds) while the phone answers from its static `public/`/`www/` folder or the bot process (`PORT` injected). Caps: 1 MiB request / 2 MiB response. Request bodies and cookies are never logged. Anyone with the address can view the site. When the device is offline, the relay serves a formal offline page (503). |
 
 Device-side tunnel endpoints (registration of the secret hash, long-poll
 and acknowledgement) are authenticated by the LeafHost ID plus the secret
 hash registration; exact paths are implemented in `WebhookManager` /
-`SiteManager` and the private relay. Keeping webhooks or a website enabled
+`SiteManager` and the private relay. Keeping a website enabled
 maintains a long-poll connection, which uses some battery and data.
 
 ## Relay storage (V0.6.0)
 
-The relay stores users, activity, commands, audit log and webhook
-registrations/deliveries in SQLite (`node:sqlite`) with a JSON fallback
+The relay stores users, activity, commands, audit log and registrations/deliveries in SQLite (`node:sqlite`) with a JSON fallback
 when SQLite is unavailable. Its health response reports the storage
 backend and whether storage is persistent, honestly: persistence across
 restarts requires a persistent disk; on ephemeral free-tier storage, data

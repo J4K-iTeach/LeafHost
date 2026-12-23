@@ -1,4 +1,4 @@
-# LeafHost V0.6.2
+# LeafHost V0.6.3
 
 Local bot hosting for Android. Run Telegram and Discord bots directly on
 your phone — no cloud server, no login, and no monthly fee.
@@ -14,8 +14,6 @@ your phone — no cloud server, no login, and no monthly fee.
   and Go (prebuilt Android binaries)
 - **24/7 local hosting** — foreground service, auto-restart, instant
   Stop/Restart, and single-instance protection
-- **Webhooks** — receive events from other services at a public address,
-  delivered to your bot on your phone
 - **Website hosting on your own domain** — add your domain, point its DNS
   to LeafHost, and verify; no LeafHost address is shown to visitors
 - **Advanced code editor** — syntax highlighting, find and replace, and a

@@ -83,20 +83,6 @@ instead of claiming both.
 
 ## Webhooks (optional, V0.6.0)
 
-If you enable a webhook for a bot, LeafHost registers a public receiving
-address on the relay
-(`https://leafhost-admin.onrender.com/hook/<leafHostId>/<botId>/<secret>`).
-Only a **hash of the webhook secret** is stored on the relay; the secret
-itself is never stored there, and your bot token and environment values
-never appear in the address. Incoming payloads (maximum 256 KB) are held
-on the relay for a **maximum of 10 minutes**, then delivered to your bot
-on this phone (`127.0.0.1`) and deleted; undelivered payloads expire.
-Webhook payloads are **not read by the Owner or Moderators in normal
-operation**; they pass through the relay only so they can reach your
-phone. Keeping webhooks enabled maintains a long-poll connection from
-your phone to the relay, which uses some battery and data. Disabling the
-webhook revokes the address.
-
 ## Website hosting (optional, V0.6.0)
 
 If you enable website hosting for a bot, its public address is

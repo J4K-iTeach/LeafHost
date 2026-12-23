@@ -50,9 +50,8 @@ import java.util.concurrent.Executors;
  * URL on the relay,
  *   https://leafhost-admin.onrender.com/site/<leafHostId>/<botId>/<secret>/
  * Visitors' GET/POST/HEAD requests are forwarded synchronously through
- * the same relay queue / long-poll / ack mechanism as webhooks
- * (delivery kind "site", kind-filtered polling so this poller and
- * WebhookManager never claim each other's deliveries). The visitor
+ * the relay queue / long-poll / ack mechanism (delivery kind
+ * "site"). The visitor
  * waits up to about 20 seconds; if this phone is not polling, the relay
  * answers a formal 503 "This LeafHost site is offline" page at once
  * and nothing is queued for later.
@@ -82,7 +81,7 @@ import java.util.concurrent.Executors;
  * bodies and cookies are never logged.
  *
  * Battery: polling runs only while at least one website is enabled
- * (one long-poll connection, backoff on errors), like webhooks.
+ * (one long-poll connection, backoff on errors).
  */
 public final class SiteManager {
     private SiteManager() {}
@@ -445,7 +444,7 @@ public final class SiteManager {
      * Start the single site long-poll thread if any website is enabled.
      * Safe to call often (launch, service alive, heartbeat, enable);
      * the thread exits by itself when no website remains enabled.
-     * Polls kind=site only, so it never claims webhook deliveries.
+     * Polls kind=site deliveries only.
      */
     public static void ensurePolling(Context c) {
         if (c == null || !Identity.relayConfigured()) return;

@@ -53,16 +53,6 @@ private from platform moderation.
 
 ## Webhooks and website hosting
 
-If you enable a webhook or website address for a bot, you are responsible
-for what you receive and publish through it and for keeping its secret
-private. Anyone who has a website address can view that site. Webhook and
-website traffic passes through the relay as described in PRIVACY.md; these
-features must not be used for illegal content, spam, phishing, malware,
-or evading a suspension or ban. Availability depends on your phone being
-on, online and running LeafHost; no uptime is guaranteed, webhook
-payloads expire after 10 minutes, and website visitors see an offline
-page when your phone cannot answer.
-
 ## Alerts
 
 Alerts are optional and off by default. Enabling them does not guarantee
