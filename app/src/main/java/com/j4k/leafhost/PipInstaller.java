@@ -57,7 +57,8 @@ public final class PipInstaller {
     public static final String PACKAGES_DIR = ".leafhost-packages";
     private static final String RECORD = ".leafhost-installed.json";
     private static final long MAX_WHEEL_BYTES = 60L * 1024 * 1024;
-    private static final long MAX_JSON_BYTES = 40L * 1024 * 1024;
+    private static final long MAX_JSON_BYTES = 16L * 1024 * 1024;
+    private static final long MAX_SDIST_BYTES = 25L * 1024 * 1024;
     private static final long MAX_EXTRACT_BYTES = 250L * 1024 * 1024;
     private static final int MAX_FILES = 12000;
     private static final int MAX_CANDIDATES = 40;
@@ -489,22 +490,42 @@ public final class PipInstaller {
         JSONObject digests = chosenFile.optJSONObject("digests");
         if (digests != null) expectedSha = optStr(digests, "sha256", "");
         progress.onProgress("INFO", "pip: downloading " + filename + " ...");
-        byte[] data = download(url, false, name);
-        if (!expectedSha.isEmpty() && !sha256Hex(data).equalsIgnoreCase(expectedSha)) {
-            throw new Exception("pip: SHA-256 mismatch for " + filename
-                    + ". The download may be corrupted; tap Retry.");
-        }
-
         File dir = packagesDir(botDir);
         if (!dir.exists()) dir.mkdirs();
-        removeRecordedFiles(botDir, name);
-        List<String> files;
-        if (filename.endsWith(".whl")) {
-            files = extractWheel(data, dir);
-        } else {
-            progress.onProgress("INFO", "pip: " + name + " has no wheel; installing pure-Python source package");
-            files = extractSdist(data, filename, dir, name, chosenVersion);
+        // Stream to disk and hash while downloading: holding a whole
+        // wheel (up to 60 MB) in RAM beside Chaquopy and running bots
+        // can OOM-kill the app on low-RAM phones mid-install.
+        File tmp = new File(dir, ".download-" + name + ".tmp");
+        try {
+            String actualSha = downloadToFile(url, name, tmp);
+            if (!expectedSha.isEmpty() && !actualSha.equalsIgnoreCase(expectedSha)) {
+                throw new Exception("pip: SHA-256 mismatch for " + filename
+                        + ". The download may be corrupted; tap Retry.");
+            }
+            removeRecordedFiles(botDir, name);
+            List<String> files;
+            if (filename.endsWith(".whl")) {
+                try (FileInputStream in = new FileInputStream(tmp)) {
+                    files = extractWheel(in, dir);
+                }
+            } else {
+                if (tmp.length() > MAX_SDIST_BYTES) {
+                    throw new Exception("pip: " + name
+                            + " source package is too large to install on this phone.");
+                }
+                progress.onProgress("INFO", "pip: " + name + " has no wheel; installing pure-Python source package");
+                files = extractSdist(readAll(tmp), filename, dir, name, chosenVersion);
+            }
+            finishInstall(botDir, name, spec, chosenVersion, files, progress);
+        } finally {
+            tmp.delete();
         }
+        installDepsFromInfo(botDir, name, chosenInfo, wantExtras, stack, progress, depth);
+    }
+
+    private static void finishInstall(File botDir, String name, String spec,
+                                      String chosenVersion, List<String> files,
+                                      Progress progress) throws Exception {
         JSONObject rec = readRecord(botDir);
         JSONObject entry = new JSONObject();
         entry.put("version", chosenVersion);
@@ -514,8 +535,6 @@ public final class PipInstaller {
         writeRecord(botDir, rec);
         progress.onProgress("OK", "pip: installed " + name + " " + chosenVersion
                 + " (" + files.size() + " files)");
-
-        installDepsFromInfo(botDir, name, chosenInfo, wantExtras, stack, progress, depth);
     }
 
     /** Fetch metadata for an already-installed version to resolve extras. */
@@ -662,11 +681,11 @@ public final class PipInstaller {
         return rel;
     }
 
-    private static List<String> extractWheel(byte[] data, File dir) throws Exception {
+    private static List<String> extractWheel(InputStream data, File dir) throws Exception {
         List<String> files = new ArrayList<>();
         String base = dir.getCanonicalPath();
         long total = 0;
-        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(data))) {
+        try (ZipInputStream zip = new ZipInputStream(data)) {
             ZipEntry entry;
             byte[] buf = new byte[16384];
             while ((entry = zip.getNextEntry()) != null) {
@@ -1349,9 +1368,15 @@ public final class PipInstaller {
     // ------------------------------------------------------------- network
 
     private static JSONObject fetchJson(String url, String name) throws Exception {
+        synchronized (META_CACHE) {
+            JSONObject cached = META_CACHE.get(url);
+            if (cached != null) return cached;
+        }
         byte[] data = download(url, true, name);
         try {
-            return new JSONObject(new String(data, StandardCharsets.UTF_8));
+            JSONObject json = new JSONObject(new String(data, StandardCharsets.UTF_8));
+            synchronized (META_CACHE) { META_CACHE.put(url, json); }
+            return json;
         } catch (Exception e) {
             throw new Exception("pip: PyPI returned unreadable metadata for " + name + ". Tap Retry.");
         }
@@ -1404,7 +1429,7 @@ public final class PipInstaller {
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(90000);
             conn.setInstanceFollowRedirects(false);
-            conn.setRequestProperty("User-Agent", "LeafHost/0.6.0 (Android; pip installer)");
+            conn.setRequestProperty("User-Agent", "LeafHost/0.6.1 (Android; pip installer)");
             conn.setRequestProperty("Accept", json ? "application/json" : "*/*");
             int code = conn.getResponseCode();
             if (code >= 300 && code < 400) {
@@ -1455,6 +1480,98 @@ public final class PipInstaller {
         return sb.toString();
     }
 
-    @SuppressWarnings("unused")
-    private static final Map<String, String> RESOLVER_CACHE = new HashMap<>();
+    // PyPI metadata cache for this process: requirements installs ask
+    // for the same package metadata repeatedly (direct + dependency).
+    // Bounded so it can never grow into a memory problem itself.
+    private static final Map<String, JSONObject> META_CACHE =
+            new LinkedHashMap<String, JSONObject>(32, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(
+                        Map.Entry<String, JSONObject> eldest) {
+                    return size() > 32;
+                }
+            };
+
+    /** Download to a file, returning its SHA-256 hex. Retries like
+     *  download(); the file is never held in memory. */
+    private static String downloadToFile(String url, String name, File out)
+            throws Exception {
+        Exception last = null;
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            try {
+                return downloadToFileOnce(url, name, out);
+            } catch (UnknownHostException e) {
+                throw new Exception("pip: no internet connection (cannot reach PyPI for "
+                        + name + "). Check Wi-Fi/data, then tap Retry.");
+            } catch (SocketTimeoutException e) {
+                last = new Exception("pip: download timed out for " + name
+                        + " (attempt " + attempt + " of 3).");
+            } catch (HttpStatusException e) {
+                if (e.code == 404) {
+                    throw new Exception("pip: " + name + " was not found on PyPI. Check the package name.");
+                }
+                if (e.code != 429 && e.code < 500) {
+                    throw new Exception("pip: download failed for " + name + " (HTTP " + e.code + ").");
+                }
+                last = new Exception("pip: PyPI is busy (HTTP " + e.code + ") for " + name + ".");
+            } catch (Exception e) {
+                if (e.getMessage() != null && e.getMessage().startsWith("pip:")) throw e;
+                last = e;
+            }
+            if (attempt < 3) {
+                try { Thread.sleep(1200L * attempt); }
+                catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
+            }
+        }
+        throw new Exception(last == null ? "pip: download failed for " + name
+                : last.getMessage() + " Tap Retry.");
+    }
+
+    private static String downloadToFileOnce(String url, String name, File out)
+            throws Exception {
+        String current = url;
+        for (int redirect = 0; redirect <= 5; redirect++) {
+            if (!current.startsWith("https://")) {
+                throw new Exception("pip: refusing non-HTTPS download for " + name);
+            }
+            HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+            conn.setConnectTimeout(20000);
+            conn.setReadTimeout(90000);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("User-Agent", "LeafHost/0.6.1 (Android; pip installer)");
+            int code = conn.getResponseCode();
+            if (code >= 300 && code < 400) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null) throw new HttpStatusException(code);
+                current = new URL(new URL(current), loc).toString();
+                continue;
+            }
+            if (code != 200) {
+                conn.disconnect();
+                throw new HttpStatusException(code);
+            }
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            long total = 0;
+            try (InputStream in = conn.getInputStream();
+                 FileOutputStream fos = new FileOutputStream(out)) {
+                byte[] b = new byte[32768];
+                int n;
+                while ((n = in.read(b)) > 0) {
+                    total += n;
+                    if (total > MAX_WHEEL_BYTES) {
+                        throw new Exception("pip: " + name
+                                + " is too large to install on this phone.");
+                    }
+                    md.update(b, 0, n);
+                    fos.write(b, 0, n);
+                }
+            } finally {
+                conn.disconnect();
+            }
+            StringBuilder sb = new StringBuilder();
+            for (byte x : md.digest()) sb.append(String.format(Locale.US, "%02x", x));
+            return sb.toString();
+        }
+        throw new Exception("pip: too many redirects downloading " + name);
+    }
 }

@@ -12,6 +12,24 @@ different date is stated, the versions below were prepared on **2026-12-22**.
 > phone; a successful CI build is not, by itself, proof that every change
 > works correctly on a real device.
 
+## V0.6.1 — 2026-12-23
+
+### Fixed
+
+- **Package installs no longer close the app or return to Home.**
+  pip Quick Install, manual pip install, and requirements.txt installs
+  (plus npm/Maven installs) now run exactly one at a time, stream wheel
+  downloads to disk with SHA-256 verification instead of holding them in
+  memory, cache PyPI metadata, coalesce status updates, and report
+  failures — including low-memory failures — in a formal dialog with
+  Retry and Copy error instead of crashing.
+- **Navigation is restored after Activity recreation.** If Android
+  recreates LeafHost under memory pressure, it returns to the same bot
+  and tab instead of Home.
+- After an install finishes, the installed list refreshes only when you
+  are still on that bot's Pkgs tab; LeafHost never pulls you back from
+  another screen.
+
 ## V0.6.0 (BETA) — 2026-12-22
 
 Included in this release together with V0.4.9, V0.5.0 and V0.5.1 (see the

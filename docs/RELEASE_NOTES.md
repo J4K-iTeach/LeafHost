@@ -1,9 +1,13 @@
-# LeafHost V0.6.0
+# LeafHost V0.6.1
 
 Local bot hosting for Android. Run Telegram and Discord bots directly on
 your phone — no cloud server, no login, and no monthly fee.
 
 ## Highlights
+
+- **Stable package installs** — pip Quick Install, manual install, and
+  requirements.txt installs run one at a time, stream downloads to disk,
+  keep you on the Pkgs tab, and report errors without closing the app
 
 - **Multi-language runtimes** — Python, Node.js 18, TypeScript, Java, PHP,
   and Go (prebuilt Android binaries)

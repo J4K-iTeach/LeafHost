@@ -1,0 +1,1 @@
+LeafHost V0.6.1: stable package installs. pip Quick Install, manual install and requirements.txt installs run one at a time, stream downloads to disk, keep you on the Pkgs tab, and report errors without closing the app. Navigation is restored after Android recreates the app instead of returning to Home.

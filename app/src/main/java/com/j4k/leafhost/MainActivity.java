@@ -61,7 +61,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * LeafHost V0.6.0 - local bot hosting on this phone. Platform safety
+ * LeafHost V0.6.1 - local bot hosting on this phone. Platform safety
  * review is handled by LeafHost moderators, as disclosed in the Privacy Policy.
  * Programmatic native Views, compact dark-emerald UI matching the preview:
  * Home / Bots / Logs / Database / Settings, real bot avatars, live logs.
@@ -117,6 +117,10 @@ public class MainActivity extends Activity {
     private final List<TextView> healthValueViews = new ArrayList<>();
     private TextView homeHealthView;
     // Crash auto-fix -> editor target (file + line), consumed by Code tab.
+    // Package installs: exactly one at a time, UI callbacks guarded so a
+    // finished/recreated Activity can never crash or yank the user Home.
+    private volatile boolean packageInstalling = false;
+    private volatile long lastPackageStatusAt = 0;
     private String pendingEditorBotId = null;
     private String pendingEditorRel = null;
     private int pendingEditorLine = 0;
@@ -147,7 +151,7 @@ public class MainActivity extends Activity {
             }
         }));
         buildShell();
-        showTab(TAB_HOME);
+        restoreNavigation(savedInstanceState);
         handleAlertIntent(getIntent());
         maybeShowCrashLog();
         if (Build.VERSION.SDK_INT >= 33
@@ -203,6 +207,68 @@ public class MainActivity extends Activity {
             }
         };
         handler.postDelayed(ticker, 1000);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putInt("tab", tab);
+        out.putString("detailBotId", detailBotId);
+        out.putInt("detailTab", detailTab);
+        out.putString("logsBotFilter", logsBotFilter);
+    }
+
+    /** After Android recreates the Activity (memory pressure during a
+     *  heavy install, rotation, theme change), return to the exact
+     *  screen the user was on instead of dropping them on Home. */
+    private void restoreNavigation(Bundle saved) {
+        if (saved == null) { showTab(TAB_HOME); return; }
+        tab = saved.getInt("tab", TAB_HOME);
+        detailTab = saved.getInt("detailTab", 0);
+        logsBotFilter = saved.getString("logsBotFilter");
+        String botId = saved.getString("detailBotId");
+        if (botId != null && BotStore.get(this, botId) != null) {
+            openDetail(botId);
+        } else {
+            detailBotId = null;
+            showTab(tab);
+        }
+    }
+
+    private boolean uiAlive() {
+        return !isFinishing() && !isDestroyed();
+    }
+
+    /** Formal, accurate install error text; OutOfMemoryError and other
+     *  Errors are reported, never allowed to kill the app. */
+    private static String installErrorText(Throwable e) {
+        if (e instanceof OutOfMemoryError) {
+            return "Not enough free memory on this phone to finish the "
+                    + "install. Stop running bots, close other apps, "
+                    + "then tap Retry.";
+        }
+        String m = e == null ? null : e.getMessage();
+        return (m == null || m.trim().isEmpty())
+                ? "Install failed (" + (e == null ? "unknown"
+                        : e.getClass().getSimpleName()) + "). Tap Retry."
+                : m;
+    }
+
+    /** Claim the single package-install slot. False = one is running. */
+    private boolean beginPackageInstall(TextView status) {
+        synchronized (this) {
+            if (packageInstalling) {
+                toast("A package install is already running. "
+                        + "Please wait for it to finish.");
+                return false;
+            }
+            packageInstalling = true;
+        }
+        lastPackageStatusAt = 0;
+        return true;
+    }
+
+    private void endPackageInstall() {
+        synchronized (this) { packageInstalling = false; }
     }
 
     @Override protected void onResume() {
@@ -1406,6 +1472,7 @@ public class MainActivity extends Activity {
      * the Pkgs tab; nothing is faked if the install fails.
      */
     private void installWithDialog(BotStore.Bot b, String spec, boolean pip) {
+        if (!beginPackageInstall(null)) return;
         TextView status = text("Installing " + spec + "...", 13,
                 Ui.text(this), false);
         LinearLayout wrap = column();
@@ -1436,16 +1503,21 @@ public class MainActivity extends Activity {
                         (pip ? "pip " : "npm ") + spec + " (crash fix)");
                 BackupManager.scheduleAutoBackup(this);
                 handler.post(() -> {
+                    if (!uiAlive()) return;
                     status.setText("Installed " + spec
                             + ". Restart the bot to use it.");
                     if (restartBtn != null) restartBtn.setEnabled(true);
                 });
-            } catch (Exception e) {
-                LogStore.add(b.id, "ERROR", String.valueOf(e.getMessage()));
+            } catch (Throwable e) {
+                String msg = installErrorText(e);
+                LogStore.add(b.id, "ERROR", msg);
                 handler.post(() -> {
-                    status.setText("Install failed: " + e.getMessage());
+                    if (!uiAlive()) return;
+                    status.setText("Install failed: " + msg);
                     if (pip) pipErrorDialog(b, spec, status, e);
                 });
+            } finally {
+                endPackageInstall();
             }
         }, pip ? "leafhost-pip" : "leafhost-npm").start();
     }
@@ -1514,7 +1586,7 @@ public class MainActivity extends Activity {
         sb.append("Time: ").append(new java.text.SimpleDateFormat(
                 "yyyy-MM-dd HH:mm:ss", Locale.US)
                 .format(new java.util.Date())).append('\n');
-        sb.append("LeafHost: V0.6.0\n");
+        sb.append("LeafHost: V0.6.1\n");
         sb.append("Python: ").append(BuildConfig.PYTHON_VERSION).append('\n');
         sb.append("Device ABI: ")
                 .append(Build.SUPPORTED_ABIS.length > 0
@@ -1916,23 +1988,8 @@ public class MainActivity extends Activity {
         if (new File(b.dir, "requirements.txt").isFile()) {
             LinearLayout reqRow = row();
             reqRow.setPadding(0, dp(10), 0, 0);
-            reqRow.addView(primaryBtn("Install requirements.txt", v -> {
-                status.setText("Installing requirements.txt...");
-                new Thread(() -> {
-                    try {
-                        int n = PipInstaller.installRequirements(b.dir, pipProgress(b, status));
-                        ActivityLog.record(this, "package_installed", b.id, "pip requirements.txt");
-                        handler.post(() -> {
-                            status.setText("requirements.txt installed (" + n + " lines). Restart bot.");
-                            toast("Requirements installed");
-                            if (b.id.equals(detailBotId)) openDetail(b.id);
-                        });
-                    } catch (Exception e) {
-                        LogStore.add(b.id, "ERROR", "pip: " + e.getMessage());
-                        handler.post(() -> pipErrorDialog(b, "requirements.txt", status, e));
-                    }
-                }, "leafhost-pip").start();
-            }), weightLp());
+            reqRow.addView(primaryBtn("Install requirements.txt",
+                    v -> runPipRequirements(b, status)), weightLp());
             col.addView(reqRow);
         }
 
@@ -1995,6 +2052,7 @@ public class MainActivity extends Activity {
     }
 
     private void runNpmInstall(BotStore.Bot b, String spec, TextView status) {
+        if (!beginPackageInstall(status)) return;
         status.setText("Installing " + spec + "...");
         new Thread(() -> {
             try {
@@ -2002,13 +2060,19 @@ public class MainActivity extends Activity {
                 ActivityLog.record(this, "package_installed", b.id, "npm " + spec);
                 BackupManager.scheduleAutoBackup(this);
                 handler.post(() -> {
+                    if (!uiAlive()) return;
                     status.setText("Done: " + spec + ". Restart bot to use it.");
                     toast("Installed " + spec);
-                    if (b.id.equals(detailBotId)) openDetail(b.id);
+                    if (b.id.equals(detailBotId) && detailTab == 4) openDetail(b.id);
                 });
-            } catch (Exception e) {
-                LogStore.add(b.id, "ERROR", String.valueOf(e.getMessage()));
-                handler.post(() -> status.setText("Failed: " + e.getMessage()));
+            } catch (Throwable e) {
+                String msg = installErrorText(e);
+                LogStore.add(b.id, "ERROR", msg);
+                handler.post(() -> {
+                    if (uiAlive()) status.setText("Failed: " + msg);
+                });
+            } finally {
+                endPackageInstall();
             }
         }, "leafhost-npm").start();
     }
@@ -2052,17 +2116,24 @@ public class MainActivity extends Activity {
             LinearLayout r = row();
             r.setPadding(0, dp(10), 0, 0);
             r.addView(primaryBtn("Install package.json dependencies", v -> {
+                if (!beginPackageInstall(status)) return;
                 status.setText("Installing package.json dependencies...");
                 new Thread(() -> {
                     try {
                         int n = NpmInstaller.installPackageJson(b.dir, npmProgress(b, status));
                         ActivityLog.record(this, "package_installed", b.id, "npm package.json (" + n + ")");
                         handler.post(() -> {
+                            if (!uiAlive()) return;
                             status.setText("Dependencies installed (" + n + "). Restart bot.");
-                            if (b.id.equals(detailBotId)) openDetail(b.id);
+                            if (b.id.equals(detailBotId) && detailTab == 4) openDetail(b.id);
                         });
-                    } catch (Exception e) {
-                        handler.post(() -> status.setText("Failed: " + e.getMessage()));
+                    } catch (Throwable e) {
+                        String msg = installErrorText(e);
+                        handler.post(() -> {
+                            if (uiAlive()) status.setText("Failed: " + msg);
+                        });
+                    } finally {
+                        endPackageInstall();
                     }
                 }, "leafhost-npm").start();
             }), weightLp());
@@ -2149,6 +2220,7 @@ public class MainActivity extends Activity {
     }
 
     private void runMavenInstall(BotStore.Bot b, String coord, TextView status) {
+        if (!beginPackageInstall(status)) return;
         status.setText("Installing " + coord + "...");
         new Thread(() -> {
             try {
@@ -2157,9 +2229,18 @@ public class MainActivity extends Activity {
                     handler.post(() -> status.setText(message));
                 });
                 ActivityLog.record(this, "package_installed", b.id, "maven " + coord);
-                handler.post(() -> { if (b.id.equals(detailBotId)) openDetail(b.id); });
-            } catch (Exception e) {
-                handler.post(() -> status.setText("Failed: " + e.getMessage()));
+                handler.post(() -> {
+                    if (uiAlive() && b.id.equals(detailBotId) && detailTab == 4) {
+                        openDetail(b.id);
+                    }
+                });
+            } catch (Throwable e) {
+                String msg = installErrorText(e);
+                handler.post(() -> {
+                    if (uiAlive()) status.setText("Failed: " + msg);
+                });
+            } finally {
+                endPackageInstall();
             }
         }, "leafhost-maven").start();
     }
@@ -2167,11 +2248,20 @@ public class MainActivity extends Activity {
     private PipInstaller.Progress pipProgress(BotStore.Bot b, TextView status) {
         return (level, message) -> {
             LogStore.add(b.id, level, message);
-            handler.post(() -> status.setText(message));
+            // Coalesce status updates: a requirements install emits many
+            // lines, and posting every one floods the main thread on a
+            // low-RAM phone. Logs keep every line; the status text
+            // updates at most about 5x/second, always for OK/ERROR.
+            long now = System.currentTimeMillis();
+            boolean important = "OK".equals(level) || "ERROR".equals(level);
+            if (!important && now - lastPackageStatusAt < 200) return;
+            lastPackageStatusAt = now;
+            handler.post(() -> { if (uiAlive()) status.setText(message); });
         };
     }
 
     private void runPipInstall(BotStore.Bot b, String spec, TextView status) {
+        if (!beginPackageInstall(status)) return;
         status.setText("Installing " + spec + "...");
         new Thread(() -> {
             try {
@@ -2179,39 +2269,64 @@ public class MainActivity extends Activity {
                 ActivityLog.record(this, "package_installed", b.id, "pip " + spec);
                 BackupManager.scheduleAutoBackup(this);
                 handler.post(() -> {
+                    if (!uiAlive()) return;
                     status.setText("Done: " + spec + ". Restart bot to use it.");
                     toast("Installed " + spec);
-                    if (b.id.equals(detailBotId)) openDetail(b.id);
+                    // Refresh the installed list only when the user is
+                    // still on this bot's Pkgs tab; never pull them
+                    // back from wherever they navigated to.
+                    if (b.id.equals(detailBotId) && detailTab == 4) openDetail(b.id);
                 });
-            } catch (Exception e) {
-                LogStore.add(b.id, "ERROR", String.valueOf(e.getMessage()));
-                handler.post(() -> pipErrorDialog(b, spec, status, e));
+            } catch (Throwable e) {
+                String msg = installErrorText(e);
+                LogStore.add(b.id, "ERROR", msg);
+                handler.post(() -> {
+                    if (uiAlive()) pipErrorDialog(b, spec, status, e);
+                });
+            } finally {
+                endPackageInstall();
+            }
+        }, "leafhost-pip").start();
+    }
+
+    private void runPipRequirements(BotStore.Bot b, TextView status) {
+        if (!beginPackageInstall(status)) return;
+        status.setText("Installing requirements.txt...");
+        new Thread(() -> {
+            try {
+                int n = PipInstaller.installRequirements(b.dir, pipProgress(b, status));
+                ActivityLog.record(this, "package_installed", b.id, "pip requirements.txt");
+                BackupManager.scheduleAutoBackup(this);
+                handler.post(() -> {
+                    if (!uiAlive()) return;
+                    status.setText("requirements.txt installed (" + n
+                            + " lines). Restart bot.");
+                    toast("Requirements installed");
+                    if (b.id.equals(detailBotId) && detailTab == 4) openDetail(b.id);
+                });
+            } catch (Throwable e) {
+                String msg = installErrorText(e);
+                LogStore.add(b.id, "ERROR", "pip: " + msg);
+                handler.post(() -> {
+                    if (uiAlive()) pipErrorDialog(b, "requirements.txt", status, e);
+                });
+            } finally {
+                endPackageInstall();
             }
         }, "leafhost-pip").start();
     }
 
     /** Formal pip error dialog with Retry and Copy error actions. */
-    private void pipErrorDialog(BotStore.Bot b, String spec, TextView status, Exception e) {
-        String message = String.valueOf(e.getMessage());
+    private void pipErrorDialog(BotStore.Bot b, String spec, TextView status, Throwable e) {
+        if (!uiAlive()) return;
+        String message = installErrorText(e);
         status.setText("Failed: " + message);
         new AlertDialog.Builder(this)
                 .setTitle("Package install failed")
                 .setMessage(message)
                 .setPositiveButton("Retry", (d, w) -> {
                     if ("requirements.txt".equals(spec)) {
-                        status.setText("Installing requirements.txt...");
-                        new Thread(() -> {
-                            try {
-                                int n = PipInstaller.installRequirements(b.dir, pipProgress(b, status));
-                                handler.post(() -> {
-                                    status.setText("requirements.txt installed (" + n + " lines). Restart bot.");
-                                    if (b.id.equals(detailBotId)) openDetail(b.id);
-                                });
-                            } catch (Exception ex) {
-                                LogStore.add(b.id, "ERROR", "pip: " + ex.getMessage());
-                                handler.post(() -> pipErrorDialog(b, spec, status, ex));
-                            }
-                        }, "leafhost-pip").start();
+                        runPipRequirements(b, status);
                     } else {
                         runPipInstall(b, spec, status);
                     }
@@ -3688,7 +3803,7 @@ public class MainActivity extends Activity {
         alp.topMargin = dp(16);
         about.setLayoutParams(alp);
         about.addView(text("ABOUT", 12, Ui.accent(), true));
-        about.addView(pad(text("LeafHost V0.6.0", 15, Ui.text(this), true), 0, 6, 0, 0));
+        about.addView(pad(text("LeafHost V0.6.1", 15, Ui.text(this), true), 0, 6, 0, 0));
         about.addView(text("Device ABI: " + (android.os.Build.SUPPORTED_ABIS.length > 0
                 ? android.os.Build.SUPPORTED_ABIS[0] : "unknown")
                 + " · Python " + BuildConfig.PYTHON_VERSION
@@ -4112,7 +4227,7 @@ public class MainActivity extends Activity {
     private JSONObject reportDiagnostics() {
         JSONObject d = new JSONObject();
         try {
-            d.put("appVersion", "0.6.0");
+            d.put("appVersion", "0.6.1");
             d.put("androidRelease", String.valueOf(Build.VERSION.RELEASE));
             d.put("androidSdk", Build.VERSION.SDK_INT);
             d.put("manufacturer", String.valueOf(Build.MANUFACTURER));
@@ -4125,7 +4240,7 @@ public class MainActivity extends Activity {
     }
 
     private String diagnosticsText() {
-        return "App version: LeafHost V0.6.0\n"
+        return "App version: LeafHost V0.6.1\n"
                 + "Android: " + Build.VERSION.RELEASE
                 + " (SDK " + Build.VERSION.SDK_INT + ")\n"
                 + "Device: " + Build.MANUFACTURER + " " + Build.MODEL + "\n"
@@ -4198,7 +4313,7 @@ public class MainActivity extends Activity {
             r.put("category", reportCategory);
             r.put("title", title);
             r.put("description", desc);
-            r.put("appVersion", "0.6.0");
+            r.put("appVersion", "0.6.1");
             r.put("createdAt", System.currentTimeMillis());
             if (diagCheck.isChecked()) r.put("diagnostics", reportDiagnostics());
             if (crashCheck.isChecked()) r.put("crashLog", lastCrashLog());
@@ -4217,7 +4332,7 @@ public class MainActivity extends Activity {
             sb.append("\nDiagnostics:\n").append(diagnosticsText()).append('\n');
         } else {
             sb.append("\nLeafHost ID: ").append(Identity.leafHostId(this))
-                    .append("\nApp version: LeafHost V0.6.0\n");
+                    .append("\nApp version: LeafHost V0.6.1\n");
         }
         String crash = r.optString("crashLog", "");
         if (r.has("crashLog")) {
@@ -4392,10 +4507,10 @@ public class MainActivity extends Activity {
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(10000);
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
-                conn.setRequestProperty("User-Agent", "LeafHost/0.6.0");
+                conn.setRequestProperty("User-Agent", "LeafHost/0.6.1");
                 int code = conn.getResponseCode();
                 if (code == 404) {
-                    runOnUiThread(() -> toast("No public release yet. You are on V0.6.0."));
+                    runOnUiThread(() -> toast("No public release yet. You are on V0.6.1."));
                     return;
                 }
                 BufferedReader br = new BufferedReader(
@@ -4411,7 +4526,7 @@ public class MainActivity extends Activity {
                 AlertManager.notifyUpdateAvailable(this, tag, html);
                 runOnUiThread(() -> new AlertDialog.Builder(this)
                         .setTitle("LeafHost Update")
-                        .setMessage("Latest release: " + tag + "\nInstalled: V0.6.0")
+                        .setMessage("Latest release: " + tag + "\nInstalled: V0.6.1")
                         .setPositiveButton("Open release", (d, w) ->
                                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(html))))
                         .setNegativeButton("Later", null)
@@ -4493,21 +4608,21 @@ public class MainActivity extends Activity {
             + "Keep bot tokens secret. Never share them in code, logs, or screenshots.\n\n";
 
     private static final String PRIVACY_TEXT =
-            "LeafHost Privacy Policy (V0.6.0)\n\n"
+            "LeafHost Privacy Policy (V0.6.1)\n\n"
             + "No login is required. Your identity is a random LeafHost ID generated on this device. Losing the device, clearing app data, or performing a factory reset removes the identity unless you restore a backup containing it.\n\n"
             + "What stays on your phone: your bot code, environment secrets and tokens, local databases, logs, and installed packages. Environment secrets are never uploaded and are excluded from backups unless you explicitly enable that option.\n\n"
             + "Activity information: LeafHost records basic activity on this device, such as bots created, started, stopped, or crashed, packages installed, files imported or exported, and permission or backup changes, together with timestamps, your LeafHost ID, and bot name, language, and running state. This information is sent to the LeafHost safety service so that LeafHost moderators can review platform activity and enforce the rules, and a silent heartbeat every 60 seconds while the app or its foreground service is alive reports your LeafHost ID, running-bot count, app version, and platform so moderators can see that you are online. You may view and export your activity log in Settings.\n\n"
             + "Bot file review: only following a user report or a suspected rule violation, bot files such as code, package manifests, and logs may be uploaded and reviewed by LeafHost moderators. Uploads always exclude environment secrets, installed packages, databases, and binaries, and are size-capped. Data is encrypted in transit and at rest; however, LeafHost is not end-to-end private from platform moderation, as authorized moderators may review the information described above.\n\n"
             + "Moderation commands and live logs (V0.4.7): to investigate reports and enforce the rules, the Owner and Moderators may request a bot's file list (names and sizes only), view a bot file, request recent logs, and start, stop, or restart a bot remotely; only the Owner may edit a bot file remotely, and every remote edit keeps a backup copy on your phone and is recorded in your activity log. While a bot is running, its recent log lines (secrets masked, at most 100 lines per minute) are sent to the safety service so moderators can follow live logs. Environment secrets, installed packages, and databases are always excluded from file lists, file viewing, and remote edits, and secrets are masked in uploaded file content and logs.\n\n"
-            + "Webhooks (optional, V0.6.0): if you enable a webhook for a bot, LeafHost registers a public receiving address on the safety service. Only a hash of the webhook secret is stored there; the secret itself, your bot token and your environment values never appear in the address. Incoming payloads are held for a maximum of 10 minutes, delivered to your bot on this phone (127.0.0.1), and are not read by LeafHost moderators in normal operation. Keeping webhooks enabled uses a long-poll connection, which uses some battery and data.\n\n"
-            + "Website hosting (optional, V0.6.0): if you enable website hosting for a bot, requests to its public address pass through the safety service and are held there only briefly (about 20 seconds) while your phone answers. Only a hash of the website secret is stored; request bodies and cookies are never logged. Anyone who has the website address can view the site, so share it only with people you trust.\n\n"
+            + "Webhooks (optional, V0.6.1): if you enable a webhook for a bot, LeafHost registers a public receiving address on the safety service. Only a hash of the webhook secret is stored there; the secret itself, your bot token and your environment values never appear in the address. Incoming payloads are held for a maximum of 10 minutes, delivered to your bot on this phone (127.0.0.1), and are not read by LeafHost moderators in normal operation. Keeping webhooks enabled uses a long-poll connection, which uses some battery and data.\n\n"
+            + "Website hosting (optional, V0.6.1): if you enable website hosting for a bot, requests to its public address pass through the safety service and are held there only briefly (about 20 seconds) while your phone answers. Only a hash of the website secret is stored; request bodies and cookies are never logged. Anyone who has the website address can view the site, so share it only with people you trust.\n\n"
             + "Alerts and backups: alerts are off by default and are enabled only in Settings; they are shown on this device and are not sent to the safety service. Backup exports are written where you choose (for example Downloads/LeafHost) and include environment secrets only if you explicitly enable that option, which is off by default.\n\n"
             + "Never collected: bot tokens, passwords, private chats, contacts, or location. Network traffic goes to the services your bots use, to package registries when you install packages, and to the optional update check.\n\n"
             + "Backup: if you choose a backup folder, your backup file is written there and survives uninstalling the app. A factory reset or deleting that folder destroys it. On-device activity is capped and may be cleared; safety-service information is retained only while needed for safety and audit purposes. LeafHost is not intended for children under 13, or the minimum age in your country.\n\n"
             + "Powered by J4K iTeach, Inc.\n\n";
 
     private static final String TERMS_TEXT =
-            "LeafHost Terms of Use (V0.6.0)\n\n"
+            "LeafHost Terms of Use (V0.6.1)\n\n"
             + "LeafHost is local hosting software. Your bots run on your phone using your processor, memory, storage, battery, and internet connection. Closing or swiping the app away does not stop running bots. Bots stop when you stop them, use Force Stop, the phone is off or out of battery, or there is no internet. Continuous uptime is not guaranteed.\n\n"
             + "No login is required. Your LeafHost ID is your identity, and you are responsible for keeping your device, backup folder, and bot tokens secure. A lost identity cannot be recovered without your backup.\n\n"
             + "Acceptable use: illegal activity, scams, phishing, stolen tokens or accounts, spam, malware, harassment, copyright abuse, and ban evasion are prohibited. You must follow the terms of Telegram, Discord, and every other platform your bots use. You are responsible for your bots and code, and you should only run code that you trust.\n\n"
