@@ -61,7 +61,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * LeafHost V0.6.3 - local bot hosting on this phone. Platform safety
+ * LeafHost V0.6.4 - local bot hosting on this phone. Platform safety
  * review is handled by LeafHost moderators, as disclosed in the Privacy Policy.
  * Programmatic native Views, compact dark-emerald UI matching the preview:
  * Home / Bots / Logs / Database / Settings, real bot avatars, live logs.
@@ -1184,16 +1184,15 @@ public class MainActivity extends Activity {
 
         String[] tabs = {"Overview", "Code", "Env", "Files", "Pkgs"};
         if (detailTab >= tabs.length) detailTab = 0;
-        LinearLayout tabRow = row();
-        tabRow.setPadding(0, dp(14), 0, dp(4));
-        for (int i = 0; i < tabs.length; i++) {
-            final int t = i;
-            Button btn = chipBtn(tabs[t], detailTab == t,
-                    v -> { detailTab = t; openDetail(b.id); });
-            tabRow.addView(btn, weightLp(36));
-            if (i < tabs.length - 1) tabRow.addView(spacer(6));
-        }
-        col.addView(tabRow);
+        View tabSlide = segmented(tabs, detailTab, t -> {
+            detailTab = t;
+            openDetail(b.id);
+        });
+        LinearLayout.LayoutParams tslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        tslp.topMargin = dp(14);
+        tslp.bottomMargin = dp(4);
+        col.addView(tabSlide, tslp);
 
         if (detailTab == 1) col.addView(codeEditor(b));
         else if (detailTab == 2) col.addView(envEditor(b));
@@ -1356,7 +1355,7 @@ public class MainActivity extends Activity {
         sb.append("Time: ").append(new java.text.SimpleDateFormat(
                 "yyyy-MM-dd HH:mm:ss", Locale.US)
                 .format(new java.util.Date())).append('\n');
-        sb.append("LeafHost: V0.6.3\n");
+        sb.append("LeafHost: V0.6.4\n");
         sb.append("Python: ").append(BuildConfig.PYTHON_VERSION).append('\n');
         sb.append("Device ABI: ")
                 .append(Build.SUPPORTED_ABIS.length > 0
@@ -2602,19 +2601,19 @@ public class MainActivity extends Activity {
         LinearLayout filters = row();
         filters.addView(chipBtn("All Bots", logsBotFilter == null,
                 v -> { logsBotFilter = null; showTab(TAB_LOGS); }),
-                new LinearLayout.LayoutParams(dp(104), dp(44)));
+                new LinearLayout.LayoutParams(dp(96), dp(36)));
         for (BotStore.Bot b : BotStore.list(this)) {
             filters.addView(spacer(6));
             final String botId = b.id;
             filters.addView(chipBtn(shortName(b.name), botId.equals(logsBotFilter),
                     v -> { logsBotFilter = botId; showTab(TAB_LOGS); }),
-                    new LinearLayout.LayoutParams(dp(104), dp(44)));
+                    new LinearLayout.LayoutParams(dp(96), dp(36)));
         }
         HorizontalScrollView filterScroll = new HorizontalScrollView(this);
         filterScroll.setHorizontalScrollBarEnabled(false);
         filterScroll.addView(filters);
         LinearLayout.LayoutParams fslp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
         fslp.topMargin = dp(10);
         col.addView(filterScroll, fslp);
 
@@ -2640,46 +2639,54 @@ public class MainActivity extends Activity {
         slp.topMargin = dp(10);
         col.addView(search, slp);
 
-        LinearLayout levelRow = row();
-        levelRow.setPadding(0, dp(10), 0, 0);
-        for (String lvl : new String[]{"All", "Errors", "Warnings"}) {
-            if (levelRow.getChildCount() > 0) levelRow.addView(spacer(6));
-            levelRow.addView(chipBtn(lvl, lvl.equals(logsLevelFilter), v -> {
-                logsLevelFilter = lvl;
-                showTab(TAB_LOGS);
-            }), weightLp(36));
-        }
-        col.addView(levelRow);
+        String[] levels = {"All", "Errors", "Warnings"};
+        int levelIdx = "Errors".equals(logsLevelFilter) ? 1
+                : "Warnings".equals(logsLevelFilter) ? 2 : 0;
+        View levelSlide = segmented(levels, levelIdx, idx -> {
+            logsLevelFilter = levels[idx];
+            renderLogs(true);
+        });
+        LinearLayout.LayoutParams lslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        lslp.topMargin = dp(10);
+        col.addView(levelSlide, lslp);
 
-        LinearLayout toggles = row();
-        toggles.setPadding(0, dp(8), 0, 0);
-        toggles.addView(chipBtn(logsAutoScroll ? "\u25cf Auto" : "\u25cb Auto", logsAutoScroll, v -> {
-            logsAutoScroll = !logsAutoScroll;
-            showTab(TAB_LOGS);
-        }), weightLp(36));
-        toggles.addView(spacer(6));
-        toggles.addView(chipBtn(logsPaused ? "Resume" : "Pause", false, v -> {
+        LinearLayout actions = row();
+        actions.addView(chipBtn(logsAutoScroll ? "\u25cf Auto" : "\u25cb Auto",
+                logsAutoScroll, v -> {
+                    logsAutoScroll = !logsAutoScroll;
+                    showTab(TAB_LOGS);
+                }), new LinearLayout.LayoutParams(dp(84), dp(34)));
+        actions.addView(spacer(6));
+        actions.addView(chipBtn(logsPaused ? "Resume" : "Pause", false, v -> {
             logsPaused = !logsPaused;
             showTab(TAB_LOGS);
-        }), weightLp(36));
-        toggles.addView(spacer(6));
-        toggles.addView(chipBtn("Copy error", false, v -> {
+        }), new LinearLayout.LayoutParams(dp(84), dp(34)));
+        actions.addView(spacer(6));
+        actions.addView(chipBtn("Copy error", false, v -> {
             copyText(errorReportText(null));
             toast("Error report copied.");
-        }), weightLp(36));
-        col.addView(toggles);
-        LinearLayout toggles2 = row();
-        toggles2.setPadding(0, dp(6), 0, 0);
-        toggles2.addView(chipBtn("Copy all", false, v -> copyText(logsPlainText())), weightLp(36));
-        toggles2.addView(spacer(6));
-        toggles2.addView(chipBtn("Share", false,
-                v -> shareText("LeafHost logs", logsPlainText())), weightLp(36));
-        toggles2.addView(spacer(6));
-        toggles2.addView(chipBtn("Clear", false, v -> {
+        }), new LinearLayout.LayoutParams(dp(96), dp(34)));
+        actions.addView(spacer(6));
+        actions.addView(chipBtn("Copy all", false,
+                v -> copyText(logsPlainText())),
+                new LinearLayout.LayoutParams(dp(84), dp(34)));
+        actions.addView(spacer(6));
+        actions.addView(chipBtn("Share", false,
+                v -> shareText("LeafHost logs", logsPlainText())),
+                new LinearLayout.LayoutParams(dp(72), dp(34)));
+        actions.addView(spacer(6));
+        actions.addView(chipBtn("Clear", false, v -> {
             LogStore.clear(logsBotFilter);
             renderLogs(true);
-        }), weightLp(36));
-        col.addView(toggles2);
+        }), new LinearLayout.LayoutParams(dp(72), dp(34)));
+        HorizontalScrollView actionScroll = new HorizontalScrollView(this);
+        actionScroll.setHorizontalScrollBarEnabled(false);
+        actionScroll.addView(actions);
+        LinearLayout.LayoutParams aslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
+        aslp.topMargin = dp(8);
+        col.addView(actionScroll, aslp);
         col.addView(pad(text("Long-press the log text to select and copy "
                 + "individual lines. Copy error copies the latest error "
                 + "with bot, version and recent log context.",
@@ -2825,7 +2832,7 @@ public class MainActivity extends Activity {
             if (i > 0) pick.addView(spacer(6));
             pick.addView(chipBtn(shortName(b.name), botId.equals(dbBotId),
                     v -> { dbBotId = botId; showTab(TAB_DB); }),
-                    new LinearLayout.LayoutParams(dp(104), dp(44)));
+                    new LinearLayout.LayoutParams(dp(96), dp(36)));
         }
         HorizontalScrollView pickScroll = new HorizontalScrollView(this);
         pickScroll.setHorizontalScrollBarEnabled(false);
@@ -3570,7 +3577,7 @@ public class MainActivity extends Activity {
         alp.topMargin = dp(16);
         about.setLayoutParams(alp);
         about.addView(text("ABOUT", 12, Ui.accent(), true));
-        about.addView(pad(text("LeafHost V0.6.3", 15, Ui.text(this), true), 0, 6, 0, 0));
+        about.addView(pad(text("LeafHost V0.6.4", 15, Ui.text(this), true), 0, 6, 0, 0));
         about.addView(text("Device ABI: " + (android.os.Build.SUPPORTED_ABIS.length > 0
                 ? android.os.Build.SUPPORTED_ABIS[0] : "unknown")
                 + " · Python " + BuildConfig.PYTHON_VERSION
@@ -3994,7 +4001,7 @@ public class MainActivity extends Activity {
     private JSONObject reportDiagnostics() {
         JSONObject d = new JSONObject();
         try {
-            d.put("appVersion", "0.6.3");
+            d.put("appVersion", "0.6.4");
             d.put("androidRelease", String.valueOf(Build.VERSION.RELEASE));
             d.put("androidSdk", Build.VERSION.SDK_INT);
             d.put("manufacturer", String.valueOf(Build.MANUFACTURER));
@@ -4007,7 +4014,7 @@ public class MainActivity extends Activity {
     }
 
     private String diagnosticsText() {
-        return "App version: LeafHost V0.6.3\n"
+        return "App version: LeafHost V0.6.4\n"
                 + "Android: " + Build.VERSION.RELEASE
                 + " (SDK " + Build.VERSION.SDK_INT + ")\n"
                 + "Device: " + Build.MANUFACTURER + " " + Build.MODEL + "\n"
@@ -4080,7 +4087,7 @@ public class MainActivity extends Activity {
             r.put("category", reportCategory);
             r.put("title", title);
             r.put("description", desc);
-            r.put("appVersion", "0.6.3");
+            r.put("appVersion", "0.6.4");
             r.put("createdAt", System.currentTimeMillis());
             if (diagCheck.isChecked()) r.put("diagnostics", reportDiagnostics());
             if (crashCheck.isChecked()) r.put("crashLog", lastCrashLog());
@@ -4099,7 +4106,7 @@ public class MainActivity extends Activity {
             sb.append("\nDiagnostics:\n").append(diagnosticsText()).append('\n');
         } else {
             sb.append("\nLeafHost ID: ").append(Identity.leafHostId(this))
-                    .append("\nApp version: LeafHost V0.6.3\n");
+                    .append("\nApp version: LeafHost V0.6.4\n");
         }
         String crash = r.optString("crashLog", "");
         if (r.has("crashLog")) {
@@ -4274,10 +4281,10 @@ public class MainActivity extends Activity {
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(10000);
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
-                conn.setRequestProperty("User-Agent", "LeafHost/0.6.3");
+                conn.setRequestProperty("User-Agent", "LeafHost/0.6.4");
                 int code = conn.getResponseCode();
                 if (code == 404) {
-                    runOnUiThread(() -> toast("No public release yet. You are on V0.6.3."));
+                    runOnUiThread(() -> toast("No public release yet. You are on V0.6.4."));
                     return;
                 }
                 BufferedReader br = new BufferedReader(
@@ -4293,7 +4300,7 @@ public class MainActivity extends Activity {
                 AlertManager.notifyUpdateAvailable(this, tag, html);
                 runOnUiThread(() -> new AlertDialog.Builder(this)
                         .setTitle("LeafHost Update")
-                        .setMessage("Latest release: " + tag + "\nInstalled: V0.6.3")
+                        .setMessage("Latest release: " + tag + "\nInstalled: V0.6.4")
                         .setPositiveButton("Open release", (d, w) ->
                                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(html))))
                         .setNegativeButton("Later", null)
@@ -4375,20 +4382,20 @@ public class MainActivity extends Activity {
             + "Keep bot tokens secret. Never share them in code, logs, or screenshots.\n\n";
 
     private static final String PRIVACY_TEXT =
-            "LeafHost Privacy Policy (V0.6.3)\n\n"
+            "LeafHost Privacy Policy (V0.6.4)\n\n"
             + "No login is required. Your identity is a random LeafHost ID generated on this device. Losing the device, clearing app data, or performing a factory reset removes the identity unless you restore a backup containing it.\n\n"
             + "What stays on your phone: your bot code, environment secrets and tokens, local databases, logs, and installed packages. Environment secrets are never uploaded and are excluded from backups unless you explicitly enable that option.\n\n"
             + "Activity information: LeafHost records basic activity on this device, such as bots created, started, stopped, or crashed, packages installed, files imported or exported, and permission or backup changes, together with timestamps, your LeafHost ID, and bot name, language, and running state. This information is sent to the LeafHost safety service so that LeafHost moderators can review platform activity and enforce the rules, and a silent heartbeat every 60 seconds while the app or its foreground service is alive reports your LeafHost ID, running-bot count, app version, and platform so moderators can see that you are online. You may view and export your activity log in Settings.\n\n"
             + "Bot file review: only following a user report or a suspected rule violation, bot files such as code, package manifests, and logs may be uploaded and reviewed by LeafHost moderators. Uploads always exclude environment secrets, installed packages, databases, and binaries, and are size-capped. Data is encrypted in transit and at rest; however, LeafHost is not end-to-end private from platform moderation, as authorized moderators may review the information described above.\n\n"
             + "Moderation commands and live logs (V0.4.7): to investigate reports and enforce the rules, the Owner and Moderators may request a bot's file list (names and sizes only), view a bot file, request recent logs, and start, stop, or restart a bot remotely; only the Owner may edit a bot file remotely, and every remote edit keeps a backup copy on your phone and is recorded in your activity log. While a bot is running, its recent log lines (secrets masked, at most 100 lines per minute) are sent to the safety service so moderators can follow live logs. Environment secrets, installed packages, and databases are always excluded from file lists, file viewing, and remote edits, and secrets are masked in uploaded file content and logs.\n\n"
-            + "Website hosting (optional, V0.6.3): if you enable website hosting for a bot, requests to its public address pass through the safety service and are held there only briefly (about 20 seconds) while your phone answers. Only a hash of the website secret is stored; request bodies and cookies are never logged. Anyone who has the website address can view the site, so share it only with people you trust.\n\n"
+            + "Website hosting (optional, V0.6.4): if you enable website hosting for a bot, requests to its public address pass through the safety service and are held there only briefly (about 20 seconds) while your phone answers. Only a hash of the website secret is stored; request bodies and cookies are never logged. Anyone who has the website address can view the site, so share it only with people you trust.\n\n"
             + "Alerts and backups: alerts are off by default and are enabled only in Settings; they are shown on this device and are not sent to the safety service. Backup exports are written where you choose (for example Downloads/LeafHost) and include environment secrets only if you explicitly enable that option, which is off by default.\n\n"
             + "Never collected: bot tokens, passwords, private chats, contacts, or location. Network traffic goes to the services your bots use, to package registries when you install packages, and to the optional update check.\n\n"
             + "Backup: if you choose a backup folder, your backup file is written there and survives uninstalling the app. A factory reset or deleting that folder destroys it. On-device activity is capped and may be cleared; safety-service information is retained only while needed for safety and audit purposes. LeafHost is not intended for children under 13, or the minimum age in your country.\n\n"
             + "Powered by J4K iTeach, Inc.\n\n";
 
     private static final String TERMS_TEXT =
-            "LeafHost Terms of Use (V0.6.3)\n\n"
+            "LeafHost Terms of Use (V0.6.4)\n\n"
             + "LeafHost is local hosting software. Your bots run on your phone using your processor, memory, storage, battery, and internet connection. Closing or swiping the app away does not stop running bots. Bots stop when you stop them, use Force Stop, the phone is off or out of battery, or there is no internet. Continuous uptime is not guaranteed.\n\n"
             + "No login is required. Your LeafHost ID is your identity, and you are responsible for keeping your device, backup folder, and bot tokens secure. A lost identity cannot be recovered without your backup.\n\n"
             + "Acceptable use: illegal activity, scams, phishing, stolen tokens or accounts, spam, malware, harassment, copyright abuse, and ban evasion are prohibited. You must follow the terms of Telegram, Discord, and every other platform your bots use. You are responsible for your bots and code, and you should only run code that you trust.\n\n"
@@ -4741,6 +4748,66 @@ public class MainActivity extends Activity {
         g.setStroke(Math.max(1, dp(1)), Ui.border(this));
         b.setBackground(g);
         return b;
+    }
+
+
+    /**
+     * Sliding segmented control: one pill track, the accent indicator
+     * slides to the tapped segment. Callback fires after the slide so
+     * screens that rebuild still show the motion.
+     */
+    private View segmented(String[] labels, int selected,
+                           java.util.function.IntConsumer onPick) {
+        FrameLayout track = new FrameLayout(this);
+        track.setBackground(Ui.round(this, Ui.card(this), 14));
+        track.setPadding(dp(4), dp(4), dp(4), dp(4));
+        View indicator = new View(this);
+        indicator.setBackground(Ui.round(this, Ui.accent(), 11));
+        track.addView(indicator, new FrameLayout.LayoutParams(0, dp(34)));
+        LinearLayout row = row();
+        Button[] buttons = new Button[labels.length];
+        int[] current = {selected};
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            Button b = baseBtn(labels[i], null, 34, 12);
+            b.setBackgroundColor(0x00000000);
+            b.setPadding(dp(4), 0, dp(4), 0);
+            buttons[i] = b;
+            row.addView(b, new LinearLayout.LayoutParams(0, dp(34), 1));
+        }
+        track.addView(row, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
+        Runnable style = () -> {
+            for (int i = 0; i < buttons.length; i++) {
+                boolean sel = i == current[0];
+                buttons[i].setTypeface(sel ? Typeface.DEFAULT_BOLD
+                        : Typeface.DEFAULT);
+                buttons[i].setTextColor(sel ? Ui.onAccent()
+                        : Ui.muted(this));
+            }
+        };
+        track.post(() -> {
+            int w = (track.getWidth() - dp(8)) / labels.length;
+            FrameLayout.LayoutParams lp =
+                    (FrameLayout.LayoutParams) indicator.getLayoutParams();
+            lp.width = w;
+            indicator.setLayoutParams(lp);
+            indicator.setTranslationX(w * current[0]);
+        });
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            buttons[i].setOnClickListener(v -> {
+                if (idx == current[0]) return;
+                current[0] = idx;
+                style.run();
+                int w = (track.getWidth() - dp(8)) / labels.length;
+                indicator.animate().translationX(w * idx)
+                        .setDuration(180).start();
+                track.postDelayed(() -> onPick.accept(idx), 190);
+            });
+        }
+        style.run();
+        return track;
     }
 
     private Button chipBtn(String label, boolean selected, View.OnClickListener click) {

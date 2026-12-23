@@ -1,0 +1,1 @@
+LeafHost V0.6.4: sliding segmented buttons for bot tabs and log filters, compact log actions, alert options appear only when alerts are enabled.

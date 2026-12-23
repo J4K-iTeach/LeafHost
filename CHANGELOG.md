@@ -12,6 +12,18 @@ different date is stated, the versions below were prepared on **2026-12-22**.
 > phone; a successful CI build is not, by itself, proof that every change
 > works correctly on a real device.
 
+## V0.6.4 — 2026-12-23
+
+### Improved
+
+- **Sliding segmented buttons.** Bot tabs (Overview/Code/Env/Files/
+  Pkgs) and the Live Logs level filter (All/Errors/Warnings) are now
+  one pill track with a sliding indicator. Log actions are one
+  compact scroll row.
+- **Alerts options hidden until enabled.** Settings → Alerts shows
+  only the master switch while alerts are off; per-type options,
+  threshold, quiet hours, and the test button appear when enabled.
+
 ## V0.6.3 — 2026-12-23
 
 ### Removed

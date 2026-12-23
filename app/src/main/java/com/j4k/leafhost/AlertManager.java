@@ -496,7 +496,7 @@ public final class AlertManager {
         card.addView(text(activity, "ALERTS", 12, Ui.accent(), true));
         card.addView(pad(activity, text(activity,
                 "Notifications for bot crashes, unexpected stops, low "
-                        + "battery, critical health and LeafHost updates. "
+                        + "battery and LeafHost updates. "
                         + "Off by default; nothing is sent while alerts "
                         + "are off.",
                 12, Ui.muted(activity), false), 0, 6, 0, 0));
@@ -638,12 +638,18 @@ public final class AlertManager {
 
         Runnable applyGate = () -> {
             boolean on = masterEnabled(activity);
+            // Options appear only while alerts are enabled.
             for (View v : gated) {
-                v.setAlpha(on ? 1f : 0.45f);
+                v.setVisibility(on ? View.VISIBLE : View.GONE);
+                if (on) {
+                    v.setAlpha(0f);
+                    v.animate().alpha(1f).setDuration(180).start();
+                }
                 setEnabledDeep(v, on);
             }
-            quietTimes.setAlpha(on && quietEnabled(activity)
-                    ? 1f : 0.45f);
+            quietTimes.setVisibility(
+                    on && quietEnabled(activity)
+                            ? View.VISIBLE : View.GONE);
             setEnabledDeep(quietTimes, on && quietEnabled(activity));
             permissionNote.setText(on && !permissionGranted(activity)
                     ? "Android notification permission is not granted "
