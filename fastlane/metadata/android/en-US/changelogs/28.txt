@@ -1,0 +1,1 @@
+LeafHost V0.6.2: pip install stack-overflow fix (pyrogram/telethon), website hosting on your own custom domain, health dashboard and AUTO-FIX cards removed, shorter button labels.

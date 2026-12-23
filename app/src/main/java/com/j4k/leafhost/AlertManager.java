@@ -519,8 +519,6 @@ public final class AlertManager {
                         "A bot stops on its own or goes offline"},
                 {TYPE_BATTERY, "Low battery",
                         "Battery at or below the threshold while bots run"},
-                {TYPE_HEALTH, "Health critical",
-                        "A bot is critical or may not be responding"},
                 {TYPE_UPDATE, "LeafHost update available",
                         "A newer LeafHost release is found by the "
                                 + "update checker"},

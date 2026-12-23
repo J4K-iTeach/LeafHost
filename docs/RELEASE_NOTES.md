@@ -1,4 +1,4 @@
-# LeafHost V0.6.1
+# LeafHost V0.6.2
 
 Local bot hosting for Android. Run Telegram and Discord bots directly on
 your phone — no cloud server, no login, and no monthly fee.
@@ -6,16 +6,18 @@ your phone — no cloud server, no login, and no monthly fee.
 ## Highlights
 
 - **Stable package installs** — pip Quick Install, manual install, and
-  requirements.txt installs run one at a time, stream downloads to disk,
-  keep you on the Pkgs tab, and report errors without closing the app
+  requirements.txt installs run one at a time on a large-stack thread,
+  stream downloads to disk, keep you on the Pkgs tab, and report errors
+  without closing the app
 
 - **Multi-language runtimes** — Python, Node.js 18, TypeScript, Java, PHP,
   and Go (prebuilt Android binaries)
 - **24/7 local hosting** — foreground service, auto-restart, instant
   Stop/Restart, and single-instance protection
-- **Health monitor and crash auto-fix** — per-bot status, uptime, crashes,
-  and guided fixes
-- **Webhooks and website hosting** — public addresses delivered to your phone
+- **Webhooks** — receive events from other services at a public address,
+  delivered to your bot on your phone
+- **Website hosting on your own domain** — add your domain, point its DNS
+  to LeafHost, and verify; no LeafHost address is shown to visitors
 - **Advanced code editor** — syntax highlighting, find and replace, and a
   Python syntax check
 - **SQLite database tools** — browse, import/export, row editor, backup,
@@ -40,4 +42,3 @@ Not sure which file to choose? Download **`LeafHost-arm64-v8a.apk`**.
 
 Android 8.0 and above · [Changelog](https://github.com/J4K-iTeach/LeafHost/blob/main/CHANGELOG.md) · [Source code](https://github.com/J4K-iTeach/LeafHost)
 
-Powered by **J4K iTeach, Inc.**

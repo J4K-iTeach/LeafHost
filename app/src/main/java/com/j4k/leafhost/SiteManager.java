@@ -68,8 +68,10 @@ import java.util.concurrent.Executors;
  * listing, dotfiles/.env/env.properties/data.db/*.bak never served,
  * canonical-path traversal protection).
  *
- * Limits: 1 MB visitor request body, 2 MB response body, no custom
- * domain, and the phone must stay on with LeafHost alive. Use relative
+ * Limits: 1 MB visitor request body, 2 MB response body, and the
+ * phone must stay on with LeafHost alive. The public address is the
+ * user's own custom domain (Host-routed by the relay); the secret
+ * relay URL is internal and never shown. Use relative
  * links in pages (for example "style.css", not "/style.css"); absolute
  * redirect Locations are rewritten under the site URL automatically.
  *
@@ -112,6 +114,42 @@ public final class SiteManager {
     public static int configuredPort(Context c, String botId) {
         int p = Ui.prefs(c).getInt(key("port", botId), 0);
         return p >= 1 && p <= 65535 ? p : 0;
+    }
+
+    /** The user's own domain for this website, or "" when none. */
+    public static String customDomain(Context c, String botId) {
+        String d = Ui.prefs(c).getString(key("domain", botId), "");
+        return d == null ? "" : d;
+    }
+
+    public static String domainStatus(Context c, String botId) {
+        String d = Ui.prefs(c).getString(key("domain_status", botId), "");
+        return d == null || d.isEmpty()
+                ? (customDomain(c, botId).isEmpty() ? "none" : "pending_dns")
+                : d;
+    }
+
+    /** Normalize a domain the same way the relay does, or "" invalid. */
+    public static String normalizeDomain(String raw) {
+        String d = raw == null ? "" : raw.trim().toLowerCase(Locale.US);
+        d = d.replaceFirst("^https?://", "");
+        int slash = d.indexOf('/');
+        if (slash >= 0) d = d.substring(0, slash);
+        int colon = d.indexOf(':');
+        if (colon >= 0) d = d.substring(0, colon);
+        if (d.endsWith(".")) d = d.substring(0, d.length() - 1);
+        if (d.isEmpty() || d.length() > 253) return "";
+        if (d.equals("leafhost-admin.onrender.com")
+                || d.endsWith(".onrender.com")) return "";
+        if (d.equals("localhost")
+                || d.matches("\\d+\\.\\d+\\.\\d+\\.\\d+")) return "";
+        String[] labels = d.split("\\.");
+        if (labels.length < 2) return "";
+        for (String label : labels) {
+            if (!label.matches("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")) return "";
+        }
+        if (!labels[labels.length - 1].matches("[a-z]{2,}")) return "";
+        return d;
     }
 
     /** PORT from the bot environment (Env tab), or 0 when unset/invalid. */
@@ -197,6 +235,12 @@ public final class SiteManager {
     /** Register (or update) this bot's site hash + enabled flag. */
     private static JSONObject register(Context c, BotStore.Bot bot)
             throws Exception {
+        return register(c, bot, false);
+    }
+
+    private static JSONObject register(Context c, BotStore.Bot bot,
+                                       boolean verifyDomain)
+            throws Exception {
         String s = secret(c, bot.id);
         if (s.isEmpty()) throw new IllegalStateException("no site secret");
         JSONObject body = new JSONObject();
@@ -204,6 +248,8 @@ public final class SiteManager {
         body.put("botId", bot.id);
         body.put("secretHash", sha256Hex(s));
         body.put("enabled", isEnabled(c, bot.id));
+        body.put("customDomain", customDomain(c, bot.id));
+        if (verifyDomain) body.put("verifyDomain", true);
         JSONObject resp = postJson("/v1/device/sites/register", body, 15000);
         JSONObject site = resp.optJSONObject("site");
         if (site != null) applyStatus(c, bot.id, site);
@@ -219,6 +265,10 @@ public final class SiteManager {
         if (!at.isEmpty()) e.putString(key("last_at", botId), at);
         int count = site.optInt("requestCount", -1);
         if (count >= 0) e.putInt(key("count", botId), count);
+        String domain = site.optString("customDomain", "");
+        e.putString(key("domain", botId), domain);
+        String dStatus = site.optString("domainStatus", "");
+        if (!dStatus.isEmpty()) e.putString(key("domain_status", botId), dStatus);
         e.apply();
     }
 
@@ -306,6 +356,87 @@ public final class SiteManager {
             });
             ensurePolling(app);
         }, "leafhost-site-register").start();
+    }
+
+    /**
+     * Save/remove the user's own domain and optionally ask the relay
+     * to verify DNS + certificate setup. The domain is the only public
+     * address shown for the website; no LeafHost/relay URL is given
+     * to visitors.
+     */
+    public static void setDomain(Activity activity, BotStore.Bot bot,
+                                 String rawDomain, boolean verify,
+                                 Runnable refresh) {
+        Context app = activity.getApplicationContext();
+        String domain = normalizeDomain(rawDomain);
+        if (rawDomain != null && !rawDomain.trim().isEmpty()
+                && domain.isEmpty()) {
+            toast(activity, "Enter a valid domain you own, "
+                    + "for example mysite.com or www.mysite.com.");
+            return;
+        }
+        SharedPreferences.Editor e = Ui.prefs(app).edit();
+        e.putString(key("domain", bot.id), domain);
+        e.putString(key("domain_status", bot.id),
+                domain.isEmpty() ? "none" : "pending_dns");
+        if (!domain.isEmpty()) {
+            e.putBoolean(key("enabled", bot.id), true);
+            if (secret(app, bot.id).isEmpty()) {
+                e.putString(key("secret", bot.id), newSecret());
+            }
+        }
+        e.apply();
+        ActivityLog.record(app, domain.isEmpty()
+                ? "site_domain_removed" : "site_domain_saved",
+                bot.id, domain);
+        new Thread(() -> {
+            String error = null;
+            try {
+                register(app, bot, verify);
+            } catch (Exception ex) {
+                error = ex.getMessage();
+            }
+            final String err = error;
+            activity.runOnUiThread(() -> {
+                if (err != null && err.contains("domain_taken")) {
+                    toast(activity, "That domain is already used by "
+                            + "another LeafHost website.");
+                } else if (err != null) {
+                    toast(activity, "Saved on this phone; relay sync "
+                            + "will retry (" + err + ").");
+                } else if (domain.isEmpty()) {
+                    toast(activity, "Domain removed.");
+                } else if (verify) {
+                    toast(activity, domainStatusText(app, bot.id));
+                } else {
+                    toast(activity, "Domain saved. Add the DNS record "
+                            + "below, then tap Verify Domain.");
+                }
+                if (refresh != null) refresh.run();
+            });
+            if (!domain.isEmpty()) ensurePolling(app);
+        }, "leafhost-site-domain").start();
+    }
+
+    public static String domainStatusText(Context c, String botId) {
+        String domain = customDomain(c, botId);
+        if (domain.isEmpty()) return "No domain added yet.";
+        switch (domainStatus(c, botId)) {
+            case "verified":
+                return domain + " is verified and live.";
+            case "pending_certificate":
+                return domain + ": DNS is correct; the HTTPS "
+                        + "certificate is being issued. Check again "
+                        + "in a few minutes.";
+            case "owner_setup_required":
+                return domain + ": DNS is correct. LeafHost support "
+                        + "must finish the domain setup before HTTPS "
+                        + "works.";
+            default:
+                return domain + ": waiting for DNS. Add the record "
+                        + "below, wait a few minutes, then tap "
+                        + "Verify Domain.";
+        }
     }
 
     // ------------------------------------------------------------ polling
@@ -408,6 +539,7 @@ public final class SiteManager {
         for (String botId : orphans) {
             SharedPreferences.Editor e = Ui.prefs(app).edit();
             for (String what : new String[]{"enabled", "secret", "port",
+                    "domain", "domain_status",
                     "last_status", "last_at", "count", "last_mode"}) {
                 e.remove(key(what, botId));
             }
@@ -975,64 +1107,75 @@ public final class SiteManager {
 
         card.addView(text(c, "WEBSITE", 12, Ui.accent(), true));
         card.addView(pad(c, text(c,
-                "Public mini-website URL hosted by this phone. Visitors "
-                        + "reach your bot's local web server on the port "
-                        + "below; if no server responds, files in a "
-                        + "public/ or www/ folder are served as a static "
-                        + "site. The phone must stay on with LeafHost "
-                        + "running, or visitors see an offline page. "
-                        + "Requests are limited to 1 MB and responses "
-                        + "to 2 MB. Use relative links in your pages.",
+                "Host this bot's website on your own domain. Add your "
+                        + "domain below and point its DNS to LeafHost; "
+                        + "visitors reach your bot's local web server "
+                        + "or its public/ or www/ static folder. The "
+                        + "phone must stay on with LeafHost running.",
                 13, Ui.muted(c), false), 6));
 
-        TextView urlView = text(c, url.isEmpty()
-                ? "Enable the website to generate your URL."
-                : url, 12, Ui.text(c), false);
-        urlView.setTextIsSelectable(true);
-        card.addView(pad(c, urlView, 8));
+        String domain = customDomain(c, bot.id);
+        EditText domainInput = domainInput(c,
+                "Your domain (mysite.com)", domain);
+        LinearLayout domainRow = row(c);
+        domainRow.setPadding(0, dp(c, 10), 0, 0);
+        domainRow.addView(domainInput, new LinearLayout.LayoutParams(
+                0, dp(c, 44), 1));
+        domainRow.addView(spacer(c, 8));
+        domainRow.addView(primaryBtn(c, "Save Domain", v ->
+                setDomain(activity, bot,
+                        domainInput.getText().toString(), false, refresh)),
+                weightLp(c));
+        card.addView(domainRow);
+
+        card.addView(pad(c, text(c,
+                "DNS setup at your domain provider:\n"
+                        + "Subdomain (www): CNAME  www  ->  "
+                        + "leafhost-admin.onrender.com\n"
+                        + "Root domain: ALIAS/ANAME  @  ->  "
+                        + "leafhost-admin.onrender.com "
+                        + "(or A  @  ->  216.24.57.1)",
+                12, Ui.muted(c), false), 8));
+        TextView domainStatus = text(c, domainStatusText(c, bot.id),
+                12, Ui.text(c), false);
+        card.addView(pad(c, domainStatus, 8));
 
         LinearLayout row1 = row(c);
         row1.setPadding(0, dp(c, 10), 0, 0);
-        row1.addView(enabled
-                ? ghostBtn(c, "Disable", v -> setEnabled(activity, bot, false, refresh))
-                : primaryBtn(c, "Enable Website",
-                        v -> setEnabled(activity, bot, true, refresh)),
-                weightLp(c));
-        row1.addView(spacer(c, 8));
-        row1.addView(ghostBtn(c, "Copy URL", v -> {
-            String u = siteUrl(c, bot);
-            if (u.isEmpty()) {
-                toast(activity, "Enable the website first.");
+        row1.addView(primaryBtn(c, "Verify Domain", v -> {
+            String d = domainInput.getText().toString().trim();
+            if (d.isEmpty()) {
+                toast(activity, "Add your domain first.");
                 return;
             }
-            ClipboardManager cm = (ClipboardManager)
-                    c.getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) {
-                cm.setPrimaryClip(ClipData.newPlainText("LeafHost website", u));
-                toast(activity, "Website URL copied. Anyone with it can "
-                        + "view this site, so share it carefully.");
+            setDomain(activity, bot, d, true, refresh);
+        }), weightLp(c));
+        row1.addView(spacer(c, 8));
+        row1.addView(ghostBtn(c, "Open Website", v -> {
+            String d = customDomain(c, bot.id);
+            if (d.isEmpty()) {
+                toast(activity, "Add your domain first.");
+                return;
+            }
+            try {
+                activity.startActivity(new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://" + d + "/")));
+            } catch (Exception e) {
+                toast(activity, "No browser available to open the site.");
             }
         }), weightLp(c));
         card.addView(row1);
 
         LinearLayout row2 = row(c);
         row2.setPadding(0, dp(c, 8), 0, 0);
-        row2.addView(ghostBtn(c, "Open Website", v -> {
-            String u = siteUrl(c, bot);
-            if (u.isEmpty()) {
-                toast(activity, "Enable the website first.");
-                return;
-            }
-            try {
-                activity.startActivity(new Intent(Intent.ACTION_VIEW,
-                        Uri.parse(u)));
-            } catch (Exception e) {
-                toast(activity, "No browser available to open the site.");
-            }
-        }), weightLp(c));
+        row2.addView(enabled
+                ? ghostBtn(c, "Disable", v -> setEnabled(activity, bot, false, refresh))
+                : primaryBtn(c, "Enable Website",
+                        v -> setEnabled(activity, bot, true, refresh)),
+                weightLp(c));
         row2.addView(spacer(c, 8));
-        row2.addView(ghostBtn(c, "Regenerate Secret",
-                v -> regenerate(activity, bot, refresh)), weightLp(c));
+        row2.addView(ghostBtn(c, "Remove Domain", v ->
+                setDomain(activity, bot, "", false, refresh)), weightLp(c));
         card.addView(row2);
 
         int configured = configuredPort(c, bot.id);
@@ -1081,10 +1224,9 @@ public final class SiteManager {
                 Ui.muted(c), false);
         card.addView(pad(c, status, 8));
         card.addView(pad(c, text(c,
-                "Security: anyone with the full URL can view this site. "
-                        + "Keep the URL private, regenerate the secret "
-                        + "if it leaks, and never put tokens or private "
-                        + "files in public/ or www/.",
+                "Anyone who knows your domain can view this site. "
+                        + "Never put tokens or private files in "
+                        + "public/ or www/.",
                 12, Ui.muted(c), false), 8));
         if (enabled) {
             ensurePolling(c);
@@ -1211,6 +1353,14 @@ public final class SiteManager {
         g.setStroke(Math.max(1, dp(c, 1)), Ui.border(c));
         e.setBackground(g);
         e.setPadding(dp(c, 12), 0, dp(c, 12), 0);
+        return e;
+    }
+
+    private static EditText domainInput(Context c, String hint,
+                                        String value) {
+        EditText e = input(c, hint, value);
+        e.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_URI);
         return e;
     }
 

@@ -12,6 +12,34 @@ different date is stated, the versions below were prepared on **2026-12-22**.
 > phone; a successful CI build is not, by itself, proof that every change
 > works correctly on a real device.
 
+## V0.6.2 — 2026-12-23
+
+### Added
+
+- **Custom domain for website hosting.** Each bot's Website card now
+  takes the user's own domain only: save the domain, add the DNS record
+  shown in the card (CNAME for a subdomain, ALIAS/A for a root domain),
+  then Verify Domain. The relay routes requests by domain to the bot;
+  no LeafHost/relay address is shown to visitors. One domain serves
+  exactly one bot. HTTPS certificate setup is completed by the hosting
+  platform; the card shows the exact domain status.
+
+### Fixed
+
+- **pip installs no longer fail with "stack size 1039KB".** A metadata
+  helper called itself recursively, overflowing the thread stack when
+  resolving packages such as pyrogram and telethon. Installs also now
+  run on a large-stack thread.
+
+### Removed
+
+- **Health dashboard.** The Home bot-health card, the per-bot Health
+  card, and the Health critical alert toggle are removed.
+- **AUTO-FIX cards.** The Logs and Overview auto-fix cards are removed;
+  Copy error and Report Bug remain.
+- Shorter button labels throughout (for example Delete DB, Import DB)
+  so text fits on phone buttons.
+
 ## V0.6.1 — 2026-12-23
 
 ### Fixed

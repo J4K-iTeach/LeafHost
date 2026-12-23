@@ -178,13 +178,54 @@ public final class PipInstaller {
     /** Install one requirement spec, e.g. "requests", "httpx==0.27.2", "discord.py". */
     public static void install(File botDir, String spec, Progress progress) throws Exception {
         synchronized (INSTALL_LOCK) {
-            installOne(botDir, spec.trim(), new HashSet<>(), new HashSet<>(), progress, 0);
+            runInstall(() -> {
+                installOne(botDir, spec.trim(), new HashSet<>(),
+                        new HashSet<>(), progress, 0);
+                return null;
+            });
         }
+    }
+
+    private interface InstallWork { Object run() throws Exception; }
+
+    /**
+     * Run install work on a thread with a large stack. Dependency
+     * resolution, JSON metadata parsing and archive extraction recurse;
+     * the default thread stack on low-RAM phones overflowed during
+     * pyrogram/telethon resolution ("stack size 1039KB").
+     */
+    private static Object runInstall(InstallWork work) throws Exception {
+        final Object[] result = new Object[1];
+        final Throwable[] failure = new Throwable[1];
+        Thread t = new Thread(null, () -> {
+            try {
+                result[0] = work.run();
+            } catch (Throwable e) {
+                failure[0] = e;
+            }
+        }, "leafhost-pip-install", 32L * 1024 * 1024);
+        t.start();
+        try {
+            t.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Exception("pip: install interrupted");
+        }
+        if (failure[0] instanceof Exception) throw (Exception) failure[0];
+        if (failure[0] instanceof Error) throw (Error) failure[0];
+        if (failure[0] != null) throw new Exception(failure[0].getMessage());
+        return result[0];
     }
 
     /** Install every line of requirements.txt in the bot folder. */
     public static int installRequirements(File botDir, Progress progress) throws Exception {
         synchronized (INSTALL_LOCK) {
+            return (Integer) runInstall(() -> installRequirementsLocked(botDir, progress));
+        }
+    }
+
+    private static int installRequirementsLocked(File botDir, Progress progress) throws Exception {
+        {
             File req = new File(botDir, "requirements.txt");
             if (!req.isFile()) throw new Exception("No requirements.txt in this bot folder");
             int count = installRequirementsFile(botDir, req, progress, new HashSet<>());
@@ -1186,7 +1227,7 @@ public final class PipInstaller {
      */
     private static String optStr(JSONObject o, String key, String fallback) {
         if (o == null || o.isNull(key)) return fallback;
-        String v = optStr(o, key, fallback);
+        String v = o.optString(key, fallback);
         return v == null || "null".equals(v) ? fallback : v;
     }
 
@@ -1429,7 +1470,7 @@ public final class PipInstaller {
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(90000);
             conn.setInstanceFollowRedirects(false);
-            conn.setRequestProperty("User-Agent", "LeafHost/0.6.1 (Android; pip installer)");
+            conn.setRequestProperty("User-Agent", "LeafHost/0.6.2 (Android; pip installer)");
             conn.setRequestProperty("Accept", json ? "application/json" : "*/*");
             int code = conn.getResponseCode();
             if (code >= 300 && code < 400) {
@@ -1537,7 +1578,7 @@ public final class PipInstaller {
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(90000);
             conn.setInstanceFollowRedirects(false);
-            conn.setRequestProperty("User-Agent", "LeafHost/0.6.1 (Android; pip installer)");
+            conn.setRequestProperty("User-Agent", "LeafHost/0.6.2 (Android; pip installer)");
             int code = conn.getResponseCode();
             if (code >= 300 && code < 400) {
                 String loc = conn.getHeaderField("Location");

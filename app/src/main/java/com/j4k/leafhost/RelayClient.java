@@ -88,7 +88,7 @@ public final class RelayClient {
     static final int MAX_HEARTBEAT_LOG_LINES = 100;
     private static final Object REPORT_LOCK = new Object();
 
-    public static final String APP_VERSION = "0.6.1";
+    public static final String APP_VERSION = "0.6.2";
     private static final long HEARTBEAT_MS = 60_000L;
     private static final long HEARTBEAT_MAX_BACKOFF_MS = 5 * 60_000L;
 
