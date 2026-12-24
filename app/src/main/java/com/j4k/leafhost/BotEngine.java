@@ -276,6 +276,9 @@ public final class BotEngine {
         Ui.prefs(appCtx).edit()
                 .putLong("last_watchdog", System.currentTimeMillis()).apply();
         if (desiredRunning(appCtx).isEmpty()) return;
+        // Re-arm the 60-second watchdog chain (KeepAlive) so screen-off
+        // / recents-swipe process kills revive in about a minute.
+        KeepAlive.scheduleWatchdog(appCtx);
         refreshNodeStates();
         // Node desired but :node process dead -> restart the engine.
         boolean nodeWanted = false;
@@ -926,6 +929,9 @@ public final class BotEngine {
                 PyObject runner = Python.getInstance().getModule("runner");
                 JSONObject env = new JSONObject(BotStore.envJson(bot));
                 env.put("LEAFHOST_PERF", Perf.mode(appCtx));
+                env.put("LEAFHOST_ANTI_SPAM", Perf.antiSpamEnv(appCtx));
+                env.put("LEAFHOST_CONCURRENT", String.valueOf(Perf.concurrentUpdates(appCtx)));
+                env.put("LEAFHOST_POOL", String.valueOf(Perf.poolSize(appCtx)));
                 boolean started = false;
                 for (int attempt = 0; attempt < 2 && !started; attempt++) {
                     synchronized (st) {

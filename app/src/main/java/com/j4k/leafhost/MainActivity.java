@@ -3496,17 +3496,25 @@ public class MainActivity extends Activity {
         lp.topMargin = dp(12);
         c.setLayoutParams(lp);
         c.addView(text("PERFORMANCE", 12, Ui.accent(), true));
-        c.addView(pad(text("Hypersonic performance is built into the "
-                + "system and always on: concurrent updates, bigger "
-                + "connection pools, faster logs and instant response, "
-                + "tuned to stay stable on this phone. There is no "
-                + "Balanced mode to switch to.", 12, Ui.muted(this),
-                false), 0, 6, 0, 0));
-        c.addView(statusRow("Mode", Perf.label(this), true));
+        c.addView(pad(text("Smart + Hypersonic performance runs on "
+                + "your own device and adjusts itself: maximum power "
+                + "while charging and cool, easing off when the phone "
+                + "is hot or low on battery so bots stay fast and "
+                + "stable, including with the screen off.", 12,
+                Ui.muted(this), false), 0, 6, 0, 0));
+        c.addView(statusRow("Performance", "Your device", true));
+        c.addView(statusRow("Smart state", Perf.stateLabel(this), true));
+        c.addView(statusRow("Concurrent updates",
+                String.valueOf(Perf.concurrentUpdates(this)), true));
         c.addView(statusRow("CPU cores available",
                 String.valueOf(Perf.cpuCores()), true));
-        c.addView(statusRow("Anti-spam protection",
-                "Cooldown and log coalescing enabled", true));
+        c.addView(settingSwitch("Anti-spam protection",
+                "Per-user cooldown (one answer every 0.25 seconds) and "
+                + "log coalescing (identical lines combined with a "
+                + "repeat count). Turn off to answer every message and "
+                + "show every log line separately. Applies to bots on "
+                + "next start; logs apply immediately.",
+                "anti_spam", true, v -> showTab(TAB_SETTINGS)));
         c.addView(pad(text("Your bots run on this phone's own CPU, RAM and "
                 + "internet, so command bursts are handled locally with "
                 + "concurrent handlers and per-user cooldowns. Telegram and "
@@ -4036,7 +4044,7 @@ public class MainActivity extends Activity {
                 + " (SDK " + Build.VERSION.SDK_INT + ")\n"
                 + "Device: " + Build.MANUFACTURER + " " + Build.MODEL + "\n"
                 + "LeafHost ID: " + Identity.leafHostId(this) + "\n"
-                + "Performance mode: " + Perf.label(this) + "\n"
+                + "Performance: " + Perf.label(this) + "\n"
                 + "Running bots: " + BotEngine.runningCount();
     }
 

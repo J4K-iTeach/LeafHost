@@ -294,6 +294,7 @@ _log_queue_lock = threading.Lock()
 _log_wake = threading.Event()  # set on ERROR so it flushes at once
 _log_flusher_started = False
 _LOG_QUEUE_CAP = 10000
+_anti_spam = {}  # bot_id -> bool, from LEAFHOST_ANTI_SPAM at start
 
 
 def _flush_logs():
@@ -352,8 +353,9 @@ def _emit(callback, bot_id, level, message):
             t = threading.Thread(target=_flush_logs,
                                  name="leafhost-log-flush", daemon=True)
             t.start()
-        # Coalesce identical consecutive lines from the same bot.
-        if _log_queue:
+        # Coalesce identical consecutive lines from the same bot,
+        # unless the user turned anti-spam off in Settings.
+        if _log_queue and _anti_spam.get(bot_id, True):
             last = _log_queue[-1]
             if last[1] == bot_id and last[2] == level and last[3] == message:
                 last[4] += 1  # coalesced; delivered once with (xN)
@@ -590,6 +592,7 @@ def _run(bot_id, folder, env_json, callback, stop_event, entry="main.py",
         for key, value in env.items():
             os.environ[str(key)] = str(value)
         _apply_perf_tuning(env.get("LEAFHOST_PERF", "hypersonic"))
+        _anti_spam[bot_id] = str(env.get("LEAFHOST_ANTI_SPAM", "1")) != "0"
         os.environ["LEAFHOST_BOT_DIR"] = folder
         # pip-installed packages for this bot (Packages tab), then the
         # bot folder itself first so local modules win.

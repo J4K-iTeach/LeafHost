@@ -2,7 +2,7 @@
   <img src="https://raw.githubusercontent.com/J4K-iTeach/LeafHost/main/docs/assets/banner.svg" alt="LeafHost — run your bots locally on your phone" width="100%">
 </p>
 
-# LeafHost V0.6.6
+# LeafHost V0.6.7
 
 **Local bot hosting for Android.** LeafHost runs Telegram and Discord
 bots directly on your phone — no cloud server, no account, and no
@@ -22,7 +22,7 @@ monthly fee. Your code, databases, and tokens stay on your device.
 
 | Area | Change |
 |---|---|
-| Hypersonic built in | Hypersonic performance is now part of the system and always on. The Settings toggle and Balanced mode are removed. |
+| Smart + Hypersonic | Performance is part of the LeafHost system and runs on your own device: a Smart governor scales concurrency, pools and log rate to battery, charging and phone temperature (Boost / Normal / Eco), screen-off running is protected by wake/Wi-Fi locks and a 60-second watchdog, and anti-spam (cooldown + log coalescing) is now an enable toggle in Settings. |
 | Faster response | Shorter connect/pool timeouts with fast retry, 64 concurrent Telegram updates, a faster outgoing rate gate, 0.25-second per-user cooldown, snappier Python thread switching, and faster live-log refresh. |
 | Clean first startup | The Telegram template no longer prints the PTBUserWarning on start. Library warnings are filtered in templates and shown as WARN, never ERROR, in Live Logs. |
 | Stability | Connection pools and concurrency are tuned for stable response on mid-range phones instead of maximum numbers that cause thrashing. |

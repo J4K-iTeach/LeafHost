@@ -215,7 +215,8 @@ public final class LogStore {
         synchronized (ENTRIES) {
             String key = bot + '|' + lvl + '|' + msg;
             Entry prev = RECENT.get(key);
-            if (prev != null && now - prev.lastSeen <= COALESCE_WINDOW_MS
+            if (Perf.antiSpam(appCtx) && prev != null
+                    && now - prev.lastSeen <= COALESCE_WINDOW_MS
                     && prev.inBuffer) {
                 // Spam of the same line: bump the counter, no new row,
                 // no disk write, no listener storm.
@@ -260,6 +261,7 @@ public final class LogStore {
      * Caller must hold the ENTRIES lock.
      */
     private static boolean rateAllow(String bot, String lvl, long now) {
+        if (!Perf.antiSpam(appCtx)) return true; // user turned it off
         if ("ERROR".equals(lvl) || "leafhost".equals(bot)
                 || "system".equals(bot)) return true;
         long[] w = RATE.get(bot);

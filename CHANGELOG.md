@@ -12,6 +12,22 @@ different date is stated, the versions below were prepared on **2026-12-22**.
 > phone; a successful CI build is not, by itself, proof that every change
 > works correctly on a real device.
 
+## V0.6.7 — 2026-12-24
+
+### Changed
+
+- Performance is shown as running on **your own device** (Home and
+  Settings). **Smart + Hypersonic**: a Smart governor scales
+  concurrency (cores × 8/6/3, cap 64), connection pools, Node heap/
+  threadpool and log rate by battery, charging and thermal state
+  (Boost / Normal / Eco; bots are never killed for performance),
+  Wi-Fi low-latency lock is governed, and the watchdog revives a
+  killed process in about a minute instead of fifteen, so bots stay
+  fast and stable with the screen off or swiped from recents.
+- Anti-spam (per-user cooldown + log coalescing) is an enable toggle
+  in Settings > Performance, on by default; off answers every
+  message and shows every log line separately.
+
 ## V0.6.6 — 2026-12-24
 
 ### Changed

@@ -102,14 +102,15 @@ public class NodeService extends Service {
                     am.getMemoryInfo(mi);
                     if (mi.totalMem > 0) totalMb = mi.totalMem / (1024 * 1024);
                 }
-                long heapMb = Math.max(128, Math.min(hyper ? 768 : 384,
-                        totalMb / 4));
+                long heapMb = Perf.nodeHeapMb(this, totalMb);
                 try {
                     Os.setenv("UV_THREADPOOL_SIZE",
-                            String.valueOf(hyper
-                                    ? Math.min(16, Perf.cpuCores() * 2) : 4),
+                            String.valueOf(Perf.nodeThreadPool(this)),
                             true);
                     Os.setenv("LEAFHOST_PERF", Perf.mode(this), true);
+                    Os.setenv("LEAFHOST_ANTI_SPAM", Perf.antiSpamEnv(this), true);
+                    Os.setenv("LEAFHOST_CONCURRENT", String.valueOf(Perf.concurrentUpdates(this)), true);
+                    Os.setenv("LEAFHOST_POOL", String.valueOf(Perf.poolSize(this)), true);
                 } catch (Exception ignored) {}
                 try {
                     Process.setThreadPriority(hyper

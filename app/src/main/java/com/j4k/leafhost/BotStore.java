@@ -1076,11 +1076,16 @@ public final class BotStore {
             + "import warnings as _warnings\n"
             + "_warnings.filterwarnings('ignore', message='Tasks created via.*')\n"
             + "_warnings.filterwarnings('ignore', category=DeprecationWarning)\n"
+            + "# Anti-spam is a Settings choice (Performance). Off = answer\n"
+            + "# every message, no cooldown.\n"
+            + "ANTI_SPAM = env('LEAFHOST_ANTI_SPAM', '1') != '0'\n"
             + "# Per-user anti-spam cooldown: even if someone spams commands,\n"
             + "# the bot answers each user at most once per interval, so spam\n"
             + "# cannot hammer the Telegram/Discord API rate limits.\n"
             + "_cooldowns = {}\n"
             + "def cooled_down(user_id, seconds=0.25):\n"
+            + "    if not ANTI_SPAM:\n"
+            + "        return False\n"
             + "    now = time.monotonic()\n"
             + "    if now - _cooldowns.get(user_id, 0) < seconds:\n"
             + "        return True\n"
@@ -1121,7 +1126,8 @@ public final class BotStore {
             + "# Fast fail, fast retry: short connect/pool timeouts mean a\n"
             + "# dead connection is replaced in seconds instead of hanging\n"
             + "# a reply for 30s. Polling keeps a long read timeout.\n"
-            + "_request = HTTPXRequest(connection_pool_size=32, connect_timeout=10,\n"
+            + "_pool = max(4, int(env('LEAFHOST_POOL', '32') or 32))\n"
+            + "_request = HTTPXRequest(connection_pool_size=_pool, connect_timeout=10,\n"
             + "                        read_timeout=20, write_timeout=20,\n"
             + "                        pool_timeout=10, media_write_timeout=60,\n"
             + "                        http_version='1.1')\n"
@@ -1197,7 +1203,7 @@ public final class BotStore {
             + "# instead of one-by-one (your phone CPU does the work locally).\n"
             + "app = (Application.builder().token(TOKEN)\n"
             + "       .request(_request).get_updates_request(_updates_request)\n"
-            + "       .concurrent_updates(64).build())\n"
+            + "       .concurrent_updates(max(4, int(env('LEAFHOST_CONCURRENT', '64') or 64))).build())\n"
             + "app.add_handler(CommandHandler('start', start))\n"
             + "app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, echo))\n"
             + "app.add_error_handler(_on_error)\n"
@@ -1314,10 +1320,13 @@ public final class BotStore {
               }
             }
             const HYPER = true; // Hypersonic is built in, always on
-            // Per-user anti-spam cooldown: one answer per user per 0.5s,
+            // Anti-spam is a Settings choice (Performance).
+            const ANTI_SPAM = leafhost.env('LEAFHOST_ANTI_SPAM') !== '0';
+            // Per-user anti-spam cooldown: one answer per user per 0.25s,
             // so command spam cannot hammer API rate limits.
             const _cooldowns = new Map();
-            function cooledDown(userId, ms = 500) {
+            function cooledDown(userId, ms = 250) {
+              if (!ANTI_SPAM) return false;
               const now = Date.now();
               if (now - (_cooldowns.get(userId) || 0) < ms) return true;
               _cooldowns.set(userId, now);
@@ -1337,7 +1346,7 @@ public final class BotStore {
             // Keep-alive agent with a big socket pool: spam bursts reuse
             // connections instead of paying a TLS handshake per reply.
             const https = require('https');
-            const agent = new https.Agent({ keepAlive: true, maxSockets: 32 });
+            const agent = new https.Agent({ keepAlive: true, maxSockets: parseInt(leafhost.env('LEAFHOST_POOL') || '32', 10) });
             const bot = new Telegraf(TOKEN, { telegram: { agent }, handlerTimeout: 30000 });
             bot.use((ctx, next) => {
               if (ctx.from && cooledDown(ctx.from.id)) return; // spam guard
@@ -1429,14 +1438,15 @@ public final class BotStore {
             if (!TOKEN) { console.error('ERROR set BOT_TOKEN in the Env tab first'); throw new Error('BOT_TOKEN missing'); }
             const _cd: Map<any, number> = new Map();
             const cooledDown = (id: any): boolean => {
+              if (leafhost.env('LEAFHOST_ANTI_SPAM') === '0') return false;
               const now: number = Date.now();
-              if (now - (_cd.get(id) || 0) < 500) return true;
+              if (now - (_cd.get(id) || 0) < 250) return true;
               _cd.set(id, now);
               if (_cd.size > 10000) _cd.clear();
               return false;
             };
             const https: any = require('https');
-            const agent: any = new https.Agent({ keepAlive: true, maxSockets: 32 });
+            const agent: any = new https.Agent({ keepAlive: true, maxSockets: parseInt(leafhost.env('LEAFHOST_POOL') || '32', 10) });
             const bot: any = new Telegraf(TOKEN, { telegram: { agent }, handlerTimeout: 30000 });
             bot.use((ctx: any, next: any) => (ctx.from && cooledDown(ctx.from.id)) ? undefined : next());
             let _conflicts: number = 0;
@@ -1472,8 +1482,9 @@ public final class BotStore {
             if (!TOKEN) { console.error('ERROR set BOT_TOKEN in the Env tab first'); throw new Error('BOT_TOKEN missing'); }
             const _cd: Map<any, number> = new Map();
             const cooledDown = (id: any): boolean => {
+              if (leafhost.env('LEAFHOST_ANTI_SPAM') === '0') return false;
               const now: number = Date.now();
-              if (now - (_cd.get(id) || 0) < 500) return true;
+              if (now - (_cd.get(id) || 0) < 250) return true;
               _cd.set(id, now);
               if (_cd.size > 10000) _cd.clear();
               return false;
@@ -1599,7 +1610,8 @@ public final class BotStore {
                     $chatId = $message['chat']['id'];
                     $userId = (string) ($message['from']['id'] ?? $chatId);
                     $now = microtime(true);
-                    if (($cooldowns[$userId] ?? 0) > $now - 0.5) continue;
+                    if (getenv('LEAFHOST_ANTI_SPAM') !== '0'
+                            && ($cooldowns[$userId] ?? 0) > $now - 0.25) continue;
                     $cooldowns[$userId] = $now;
                     $text = trim((string) $message['text']);
                     echo 'MSG ' . substr($text, 0, 80) . "\n";
@@ -1749,7 +1761,7 @@ public final class BotStore {
                         if update.Message.From != nil {
                             userID = update.Message.From.ID
                         }
-                        if time.Since(cooldowns[userID]) < 500*time.Millisecond {
+                        if os.Getenv("LEAFHOST_ANTI_SPAM") != "0" && time.Since(cooldowns[userID]) < 250*time.Millisecond {
                             continue
                         }
                         cooldowns[userID] = time.Now()

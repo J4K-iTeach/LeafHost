@@ -148,7 +148,12 @@ public class RuntimeService extends Service {
                 WifiManager wm = (WifiManager) getApplicationContext()
                         .getSystemService(WIFI_SERVICE);
                 if (wm != null) {
+                    // Smart governor: low-latency Wi-Fi in Boost/Normal
+                    // (screen-off replies stay instant); plain full
+                    // mode in Eco to save battery. CPU wake lock above
+                    // keeps polling alive with the screen off either way.
                     int mode = Build.VERSION.SDK_INT >= 29
+                            && Perf.state(this) != Perf.ECO
                             ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
                             : WifiManager.WIFI_MODE_FULL;
                     wifiLock = wm.createWifiLock(mode, "LeafHost:runtime");
