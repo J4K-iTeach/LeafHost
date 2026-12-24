@@ -44,7 +44,6 @@ final class NativeBotProcess {
         tmp.mkdirs();
         env.put("LEAFHOST_BOT_DIR", bot.dir.getAbsolutePath());
         env.put("LEAFHOST_PERF", Perf.mode(c));
-        SiteManager.applyPortEnv(c, bot, env);
         env.put("HOME", bot.dir.getAbsolutePath());
         env.put("TMPDIR", tmp.getAbsolutePath());
         env.put("LANG", "C.UTF-8");

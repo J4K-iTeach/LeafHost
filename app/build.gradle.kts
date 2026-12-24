@@ -34,8 +34,8 @@ android {
         applicationId = "com.j4k.leafhost"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "0.6.4"
+        versionCode = 31
+        versionName = "0.6.5"
 
         ndk {
             abiFilters += leafhostAbis

@@ -83,29 +83,6 @@ instead of claiming both.
 
 ## Webhooks (optional, V0.6.0)
 
-## Website hosting (optional, V0.6.0)
-
-If you enable website hosting for a bot, its public address is
-`https://leafhost-admin.onrender.com/site/<leafHostId>/<botId>/<secret>/...`.
-Only a **hash of the website secret** is stored on the relay. Each visitor
-request passes through the relay and is held there only briefly (about
-20 seconds) while your phone answers; **request bodies and cookies are
-never logged** on the relay. **Anyone who has the website address can
-view the site** — the secret in the address is the only access control,
-so share the address only with people you trust, and disable hosting or
-rotate the secret if it leaks. When your phone is off or offline,
-visitors see a formal offline page. Your bot token and environment values
-never appear in the address.
-
-## Alerts (off by default)
-
-Alerts (bot crash, unexpected stop, critical health, low battery, update
-available) are **off by default** and are enabled only in Settings >
-Alerts. Alerts are generated and shown on this device; they are not sent
-to the relay. This is separate from the foreground-service notification
-permission LeafHost requests at startup, which Android requires for
-running bots in the background.
-
 ## Never collected
 
 Bot tokens, passwords, private chats, contacts, location, or secret code

@@ -51,14 +51,6 @@ secrets never leave your phone. Relay
 data is encrypted in transit and at rest, but LeafHost is not end-to-end
 private from platform moderation.
 
-## Webhooks and website hosting
-
-## Alerts
-
-Alerts are optional and off by default. Enabling them does not guarantee
-delivery: Android, battery settings and network conditions can delay or
-suppress notifications.
-
 ## Backups, warranty, liability, updates
 
 Backups survive uninstall only in your chosen folder; factory reset wipes

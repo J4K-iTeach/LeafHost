@@ -130,6 +130,23 @@ public final class PipInstaller {
                 out.put(k, optStr(rec.getJSONObject(k), "version", "?"));
             }
         } catch (Exception ignored) {}
+        // Also scan .dist-info folders so the list reflects reality
+        // immediately even if the record file lagged or was lost.
+        try {
+            File[] kids = packagesDir(botDir).listFiles();
+            if (kids != null) {
+                for (File k : kids) {
+                    String n = k.getName();
+                    if (!k.isDirectory() || !n.endsWith(".dist-info")) continue;
+                    String base = n.substring(0, n.length() - 10);
+                    int dash = base.lastIndexOf('-');
+                    if (dash <= 0) continue;
+                    String name = normalize(base.substring(0, dash));
+                    String version = base.substring(dash + 1);
+                    if (!out.containsKey(name)) out.put(name, version);
+                }
+            }
+        } catch (Exception ignored) {}
         return out;
     }
 
@@ -179,11 +196,69 @@ public final class PipInstaller {
     public static void install(File botDir, String spec, Progress progress) throws Exception {
         synchronized (INSTALL_LOCK) {
             runInstall(() -> {
-                installOne(botDir, spec.trim(), new HashSet<>(),
-                        new HashSet<>(), progress, 0);
+                for (String one : splitSpecs(spec)) {
+                    installOne(botDir, one, new HashSet<>(),
+                            new HashSet<>(), progress, 0);
+                }
                 return null;
             });
         }
+    }
+
+    /**
+     * Accept what users actually paste: "pyrogram telethon",
+     * "pyrogram, telethon", "pip install pyrogram -U",
+     * "python -m pip install name==1.2.3", one per line.
+     */
+    static java.util.List<String> splitSpecs(String raw) {
+        String t = raw == null ? "" : raw.trim();
+        t = t.replaceAll("(?i)^python3?\\s+-m\\s+pip\\s+install\\s+", "");
+        t = t.replaceAll("(?i)^pip3?\\s+install\\s+", "");
+        java.util.List<String> out = new ArrayList<>();
+        // Split on commas/newlines first, then spaces that are not
+        // inside brackets and not part of a version operator.
+        for (String chunk : t.split("[,\\n;]+")) {
+            String c = chunk.trim();
+            if (c.isEmpty()) continue;
+            int depth = 0;
+            StringBuilder cur = new StringBuilder();
+            for (int i = 0; i < c.length(); i++) {
+                char ch = c.charAt(i);
+                if (ch == '[' || ch == '(') depth++;
+                if (ch == ']' || ch == ')') depth--;
+                if (depth == 0 && Character.isWhitespace(ch)) {
+                    String piece = cur.toString().trim();
+                    // Keep "name >= 1.0" together: operator or version
+                    // pieces attach to the previous spec.
+                    if (!piece.isEmpty() && !out.isEmpty()
+                            && (piece.matches("(===|==|!=|<=|>=|<|>|~=).*")
+                            || out.get(out.size() - 1)
+                                    .matches(".*(===|==|!=|<=|>=|<|>|~=)$"))) {
+                        out.set(out.size() - 1,
+                                out.get(out.size() - 1) + piece);
+                    } else if (!piece.isEmpty()) {
+                        out.add(piece);
+                    }
+                    cur.setLength(0);
+                } else {
+                    cur.append(ch);
+                }
+            }
+            String piece = cur.toString().trim();
+            if (!piece.isEmpty()) {
+                if (!out.isEmpty() && (piece.matches("(===|==|!=|<=|>=|<|>|~=).*")
+                        || out.get(out.size() - 1)
+                                .matches(".*(===|==|!=|<=|>=|<|>|~=)$"))) {
+                    out.set(out.size() - 1, out.get(out.size() - 1) + piece);
+                } else {
+                    out.add(piece);
+                }
+            }
+        }
+        // Drop pip flags users paste (-U, --upgrade, --no-cache-dir...).
+        out.removeIf(x -> x.startsWith("-"));
+        if (out.isEmpty()) out.add(t);
+        return out;
     }
 
     private interface InstallWork { Object run() throws Exception; }
@@ -388,9 +463,17 @@ public final class PipInstaller {
         String clean = spec.trim();
         int semi = clean.indexOf(';');
         if (semi > 0) clean = clean.substring(0, semi).trim();
-        if (clean.contains(" @ ") || clean.contains("://")) {
-            throw new Exception("pip: URL requirements are not supported (" + spec
-                    + "). Install the package by its PyPI name instead.");
+        if (clean.contains("://")) {
+            String url = clean.contains(" @ ")
+                    ? clean.substring(clean.indexOf(" @ ") + 3).trim()
+                    : clean;
+            if (url.toLowerCase(Locale.US).contains(".whl")) {
+                installWheelUrl(botDir, url, progress, stack, depth);
+                return;
+            }
+            throw new Exception("pip: only direct .whl links are supported "
+                    + "for URL installs. Install by PyPI name instead: "
+                    + spec);
         }
         Matcher m = SPEC.matcher(clean);
         if (!m.matches()) throw new Exception("pip: cannot parse requirement: " + spec);
@@ -435,6 +518,76 @@ public final class PipInstaller {
             doInstall(botDir, name, spec, versionSpec, wantExtras, stack, progress, depth);
         } finally {
             stack.remove(name);
+        }
+    }
+
+
+    /** Install a direct .whl link, then its Requires-Dist deps. */
+    private static void installWheelUrl(File botDir, String url,
+                                        Progress progress,
+                                        Set<String> stack, int depth)
+            throws Exception {
+        String filename = url.substring(url.lastIndexOf('/') + 1);
+        int q = filename.indexOf('?');
+        if (q > 0) filename = filename.substring(0, q);
+        String[] parts = filename.substring(0, filename.length() - 4)
+                .split("-");
+        if (parts.length < 2) {
+            throw new Exception("pip: cannot read wheel name: " + filename);
+        }
+        String name = normalize(parts[0]);
+        String version = parts[1];
+        if (isBundled(name)) {
+            progress.onProgress("OK", "pip: " + name
+                    + " is already bundled in LeafHost");
+            return;
+        }
+        progress.onProgress("INFO", "pip: downloading " + filename + " ...");
+        File dir = packagesDir(botDir);
+        if (!dir.exists()) dir.mkdirs();
+        File tmp = new File(dir, ".download-" + name + ".tmp");
+        List<String> files;
+        try {
+            downloadToFile(url, name, tmp);
+            removeRecordedFiles(botDir, name);
+            try (FileInputStream in = new FileInputStream(tmp)) {
+                files = extractWheel(in, dir);
+            }
+        } finally {
+            tmp.delete();
+        }
+        finishInstall(botDir, name, url, version, files, progress);
+        // Dependencies from the wheel METADATA.
+        try {
+            File meta = null;
+            for (String f : files) {
+                if (f.endsWith(".dist-info/METADATA")) {
+                    meta = new File(dir, f);
+                    break;
+                }
+            }
+            if (meta != null && meta.isFile()) {
+                String text = new String(readAll(meta),
+                        StandardCharsets.UTF_8);
+                for (String line : text.split("\n")) {
+                    if (!line.startsWith("Requires-Dist:")) continue;
+                    String dep = line.substring(14).trim();
+                    int semi = dep.indexOf(';');
+                    if (semi > 0) {
+                        if (!markerApplies(dep.substring(semi + 1),
+                                new HashSet<>())) continue;
+                        dep = dep.substring(0, semi).trim();
+                    }
+                    if (!dep.isEmpty()) {
+                        installOne(botDir, dep, new HashSet<>(), stack,
+                                progress, depth + 1);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            progress.onProgress("WARN", "pip: " + name
+                    + " installed; a dependency could not be resolved: "
+                    + e.getMessage());
         }
     }
 
@@ -521,8 +674,8 @@ public final class PipInstaller {
             }
             throw new Exception("pip: " + name + " is a native package with no pure-Python "
                     + "build for Android/Python " + BuildConfig.PYTHON_VERSION + ", so it cannot be installed at runtime. "
-                    + "It must be bundled into LeafHost at build time; request it from "
-                    + "J4K iTeach support.");
+                    + "Try an older version with a pure-Python build, e.g. "
+                    + name + "==<older-version>.");
         }
 
         String url = optStr(chosenFile, "url", "");
@@ -685,8 +838,10 @@ public final class PipInstaller {
             String pyTag = parts[parts.length - 3];
             String abiTag = parts[parts.length - 2];
             String platTag = parts[parts.length - 1];
-            if (!"any".equals(platTag)) continue;
-            if (!"none".equals(abiTag) && !"abi3".equals(abiTag)) continue;
+            boolean androidWheel = platTag.contains("android");
+            if (!"any".equals(platTag) && !androidWheel) continue;
+            if (!"none".equals(abiTag) && !"abi3".equals(abiTag)
+                    && !abiTag.startsWith("cp3")) continue;
             int score = -1;
             for (String t : pyTag.split("\\.")) {
                 if (t.equals("cp313") || t.equals("py313")) score = Math.max(score, 100);
@@ -695,6 +850,7 @@ public final class PipInstaller {
                 else if (t.matches("py3(1[0-2]|[0-9])")) score = Math.max(score, 70);
                 else if (t.equals("py2")) score = Math.max(score, 10);
             }
+            if (androidWheel) score = Math.min(score, 60);
             if (score > bestScore) { bestScore = score; best = f; }
         }
         return best != null ? best : sdist;
@@ -1470,7 +1626,7 @@ public final class PipInstaller {
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(90000);
             conn.setInstanceFollowRedirects(false);
-            conn.setRequestProperty("User-Agent", "LeafHost/0.6.4 (Android; pip installer)");
+            conn.setRequestProperty("User-Agent", "LeafHost/0.6.5 (Android; pip installer)");
             conn.setRequestProperty("Accept", json ? "application/json" : "*/*");
             int code = conn.getResponseCode();
             if (code >= 300 && code < 400) {
@@ -1578,7 +1734,7 @@ public final class PipInstaller {
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(90000);
             conn.setInstanceFollowRedirects(false);
-            conn.setRequestProperty("User-Agent", "LeafHost/0.6.4 (Android; pip installer)");
+            conn.setRequestProperty("User-Agent", "LeafHost/0.6.5 (Android; pip installer)");
             int code = conn.getResponseCode();
             if (code >= 300 && code < 400) {
                 String loc = conn.getHeaderField("Location");

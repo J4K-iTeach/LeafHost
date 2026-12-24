@@ -83,7 +83,7 @@ public final class RelayClient {
     static final int MAX_HEARTBEAT_LOG_LINES = 100;
     private static final Object REPORT_LOCK = new Object();
 
-    public static final String APP_VERSION = "0.6.4";
+    public static final String APP_VERSION = "0.6.5";
     private static final long HEARTBEAT_MS = 60_000L;
     private static final long HEARTBEAT_MAX_BACKOFF_MS = 5 * 60_000L;
 
@@ -120,7 +120,6 @@ public final class RelayClient {
         if (c == null || !configured() || inNodeProcess(c)) return;
         synchronized (LOCK) { appAlive = true; }
         startHeartbeat(c);
-        SiteManager.ensurePolling(c);
         syncNow(c, null);
     }
 
@@ -129,7 +128,6 @@ public final class RelayClient {
         if (c == null || !configured() || inNodeProcess(c)) return;
         synchronized (LOCK) { serviceAlive = true; }
         startHeartbeat(c);
-        SiteManager.ensurePolling(c);
     }
 
     /** Service gone: heartbeat continues only while the app process lives. */
@@ -192,8 +190,6 @@ public final class RelayClient {
                     // running bots. Both best-effort, never throw.
                     try { pollCommands(app); } catch (Exception ignored) {}
                     try { uploadLiveLogs(app); } catch (Exception ignored) {}
-                    try { SiteManager.ensurePolling(app); }
-                    catch (Exception ignored) {}
                 } catch (Exception ignored) {
                     // Silent: no log spam for a dead relay / no internet.
                 }

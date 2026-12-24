@@ -96,7 +96,6 @@ public final class BotEngine {
                 .putLong("last_crash_at_" + botId, st.lastCrashAt)
                 .putString("last_crash_" + botId, masked)
                 .apply();
-        if (!st.restarting) AlertManager.notifyCrash(appCtx, botId, error);
     }
 
     public static boolean isStopping(String botId) {
@@ -172,11 +171,6 @@ public final class BotEngine {
             }
             if (wasStop || error == null || error.isEmpty()) removeDesired(botId);
             persistRunning();
-            if (!wasStop && (error == null || error.isEmpty())
-                    && appCtx != null) {
-                AlertManager.notifyStoppedUnexpectedly(appCtx, botId,
-                        "it finished on its own");
-            }
             if (error != null && !error.isEmpty() && !wasStop && appCtx != null) {
                 ActivityLog.record(appCtx, "bot_crashed", botId,
                         LogStore.mask(error));
@@ -932,7 +926,6 @@ public final class BotEngine {
                 PyObject runner = Python.getInstance().getModule("runner");
                 JSONObject env = new JSONObject(BotStore.envJson(bot));
                 env.put("LEAFHOST_PERF", Perf.mode(appCtx));
-                SiteManager.applyPortEnv(appCtx, bot, env);
                 boolean started = false;
                 for (int attempt = 0; attempt < 2 && !started; attempt++) {
                     synchronized (st) {

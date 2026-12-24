@@ -29,7 +29,6 @@ public class RuntimeService extends Service {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             BotEngine.watchdog(RuntimeService.this, "service");
-            AlertManager.onRuntimeTick(RuntimeService.this);
             startInForeground();
             applyLocks();
             handler.postDelayed(this, 60 * 1000L);

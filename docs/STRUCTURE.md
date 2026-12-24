@@ -93,12 +93,10 @@ repository, verified against its `Packages` index).
 | `CrashAnalyzer.java` | Analyses crash output and offers a specific auto-fix (pip/npm install, env editor, code editor, clean restart) on Overview and Logs |
 | `CodeEditor.java` | Advanced code editor: syntax highlighting, line numbers, find/replace, undo/redo, go-to-line; Python compile check, basic JavaScript check |
 | `WebhookManager.java` | Optional per-bot webhook address via the relay tunnel; secret hashed, payloads delivered to 127.0.0.1 by long-poll |
-| `SiteManager.java` | Optional per-bot website hosting via the relay tunnel; static `public/`/`www/` or bot process via injected `PORT`; traversal-safe, capped |
 | `PhpRunner.java` | Runs PHP bots with the bundled `libphp.so` closure; verifies availability before claiming Ready; Composer install |
 | `GoRunner.java` | Runs prebuilt Android Go binaries (PIE `bot`) via `/system/bin/linker64`; source cross-compile guidance |
 | `NativeBotProcess.java` | Shared native-process runner for PHP/Go bots (environment, logs, stop) |
 | `RowEditor.java` | Database row insert/edit/delete with type-aware fields and automatic backup |
-| `AlertManager.java` | Optional alerts (off by default): crash, unexpected stop, critical health, low battery, update; per-type switches, quiet hours, dedupe |
 | `Identity.java` | No-login LeafHost ID (device identity) and platform status (ban/suspension state) |
 | `ActivityLog.java` | Disclosed local activity log — metadata only, never tokens, secrets or code |
 | `RelayClient.java` | User-side relay sync: registration, heartbeat, bug reports, moderation command queue, masked live-log tails. Contains no Owner/Moderator credential |

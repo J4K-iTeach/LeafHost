@@ -5,16 +5,13 @@
 
 <p align="center">
   <a href="https://github.com/J4K-iTeach/LeafHost/releases/tag/leafhost-latest"><img src="https://img.shields.io/badge/release-leafhost--latest-brightgreen" alt="GitHub release: leafhost-latest"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a><img src="https://img.shields.io/badge/Android-8%2B%20(API%2026)-green" alt="Android 8+ (API 26)"><img src="https://img.shields.io/badge/ABI-all%20architectures-lightgrey" alt="all architectures: arm64-v8a, armeabi-v7a, x86, x86_64, universal"><img src="https://img.shields.io/badge/version-0.6.4-brightgreen" alt="Version 0.6.4">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a><img src="https://img.shields.io/badge/Android-8%2B%20(API%2026)-green" alt="Android 8+ (API 26)"><img src="https://img.shields.io/badge/ABI-all%20architectures-lightgrey" alt="all architectures: arm64-v8a, armeabi-v7a, x86, x86_64, universal"><img src="https://img.shields.io/badge/version-0.6.5-brightgreen" alt="Version 0.6.5">
 </p>
 
 <p align="center"><strong>Run Telegram and Discord bots on your own phone — no cloud hosting bill, no login.</strong></p>
 
 LeafHost is a local bot-hosting app for Android. Create or import a bot,
 install its packages in-app, press **Start**, and monitor it with formal
-live logs — all on your own phone, with website hosting on your own
-domain included.
-
 **[Changelog](CHANGELOG.md)** · **[Project structure](docs/STRUCTURE.md)** ·
 **[Release notes](docs/RELEASE_NOTES.md)**
 
@@ -97,8 +94,6 @@ limits instead of crashing or getting banned.
 | Templates | Telegram, Discord, Echo and Blank templates in Python and Node.js, plus a Telegram TypeScript template — stdlib/`fetch` only, no packages needed to start |
 | Import / export | Import `.py`, `.js`, `.ts`, `.php`, `.go`, `.jar` or a structured `.zip` project (full folder tree preserved, entry detected from `main.py`/`bot.py`/`src/index.js`/`package.json`/`Procfile`); file-manager tree with create/rename/delete/edit/upload; export `.zip` preserving structure (env + database optional) |
 | Code editor | Advanced in-app editor: syntax highlighting, line numbers, find and replace, undo/redo, go-to-line; Python files get a real compile check before saving, JavaScript a basic check (labelled as such). Save or Save + Restart |
-| Website hosting | Your **own custom domain** per bot: add the domain in the Website card, point DNS to LeafHost (CNAME for a subdomain, ALIAS/A for a root domain), then Verify. Static `public/`/`www/` folder or the bot process via injected `PORT` (Python/PHP/Go), 1 MiB/2 MiB caps, formal offline page when the phone cannot answer. No LeafHost URL is shown to visitors |
-| Alerts | Optional crash / unexpected-stop / low-battery / update notifications, **off by default**, enabled in Settings > Alerts with per-type switches, quiet hours and duplicate suppression |
 | Env editor | `KEY=VALUE` secrets editor in app-private storage; values are masked in logs |
 | Live logs | Formal single format `HH:mm:ss LEVEL message` (bot-printed timestamps/levels are normalised, never duplicated), per-bot and All views with bot names, coloured INFO/OK/MSG/DB/WARN/ERROR levels, All/Errors/Warnings filters, auto-scroll, pause, search, **Copy error** (latest error block with bot, version and recent context, secrets masked), copy all, share, clear, capped buffer with file rotation |
 | Local database | Per-bot SQLite database (`data.db`), table list with row counts, **row editor** (insert/edit/delete individual rows with type-aware fields and automatic backup), read-only SELECT console, **import** `.db` / `.sqlite` / `.sqlite3` (header + integrity validated, preview, auto-backup of previous, last 3 kept, restore) or `.sql` dump (one transaction), keep extra databases under their own name or in `data/`, export `<bot>-data.db` (WAL checkpointed); **delete database**, delete/clear table, integrity check and vacuum/optimize, each with automatic backup and stop-first confirmation |
@@ -410,7 +405,6 @@ LeafHost/
 - [x] Moderation command queue + live logs (V0.4.7, relay + user app; Admin UI follows)
 - [x] PHP runtime (Termux closure bundled in CI, all four ABIs; wizard shows Ready only when bundled)
 - [x] Go runtime (prebuilt Android binary; source cross-compiled on a computer)
-- [x] Website hosting, alerts (off by default), database row editor (V0.6.0)
 - [ ] Gradle wrapper (`gradlew`) committed to the repo
 - [ ] Version-tagged releases (e.g. `v0.3.2`) alongside `leafhost-latest`
 - [ ] F-Droid / IzzyOnDroid distribution (see [docs/F-DROID.md](docs/F-DROID.md))

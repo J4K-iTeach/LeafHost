@@ -12,6 +12,31 @@ different date is stated, the versions below were prepared on **2026-12-22**.
 > phone; a successful CI build is not, by itself, proof that every change
 > works correctly on a real device.
 
+## V0.6.5 — 2026-12-24
+
+### Removed
+
+- **Website/domain hosting and Alerts.** Both features are removed
+  from the app, Settings, docs, and relay.
+
+### Fixed
+
+- **pip installs reflect immediately.** INSTALLED FOR THIS BOT
+  rebuilds in place after textbox, quick, and requirements installs,
+  and also scans .dist-info folders so the list matches reality.
+- **Stronger pip textbox.** Paste several packages at once
+  (`pyrogram telethon`), a full `pip install ...` line, version
+  specs with spaces (`name >= 1.0`), or a direct `.whl` link.
+  Android-tagged wheels are accepted when PyPI provides them.
+
+### Improved
+
+- **Database and Settings reorganized.** Database is now Tables,
+  Query Console (query, run, and result together), Manage Database,
+  project files, and backups. Settings is grouped into General,
+  Performance, 24/7 Running, App, About, LeafHost ID, Backup,
+  Report a Bug, and Privacy & Legal cards.
+
 ## V0.6.4 — 2026-12-23
 
 ### Improved
