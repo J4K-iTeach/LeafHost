@@ -1,31 +1,40 @@
-<p align="center"><img src="docs/assets/banner.svg" alt="LeafHost banner" width="100%">
+<p align="center">
+  <img src="docs/assets/banner.png" alt="LeafHost — run your bots locally on your phone" width="100%">
 </p>
 
-<h1 align="center">LeafHost</h1>
-
 <p align="center">
-  <a href="https://github.com/J4K-iTeach/LeafHost/releases/tag/leafhost-latest"><img src="https://img.shields.io/badge/release-leafhost--latest-brightgreen" alt="GitHub release: leafhost-latest"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a><img src="https://img.shields.io/badge/Android-8%2B%20(API%2026)-green" alt="Android 8+ (API 26)"><img src="https://img.shields.io/badge/ABI-all%20architectures-lightgrey" alt="all architectures: arm64-v8a, armeabi-v7a, x86, x86_64, universal"><img src="https://img.shields.io/badge/version-0.6.5-brightgreen" alt="Version 0.6.5">
+  <a href="https://github.com/J4K-iTeach/LeafHost/releases/tag/leafhost-latest"><img src="https://img.shields.io/badge/download-latest%20APK-brightgreen" alt="Download the latest APK"></a>
+  <a href="https://github.com/J4K-iTeach/LeafHost/releases/tag/leafhost-latest"><img src="https://img.shields.io/badge/version-0.6.5-brightgreen" alt="Version 0.6.5"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/Android-8%2B%20(API%2026)-green" alt="Android 8+ (API 26)">
+  <img src="https://img.shields.io/badge/ABI-all%20architectures-lightgrey" alt="All architectures: arm64-v8a, armeabi-v7a, x86, x86_64, universal">
 </p>
 
 <p align="center"><strong>Run Telegram and Discord bots on your own phone — no cloud hosting bill, no login.</strong></p>
 
 LeafHost is a local bot-hosting app for Android. Create or import a bot,
 install its packages in-app, press **Start**, and monitor it with formal
-**[Changelog](CHANGELOG.md)** · **[Project structure](docs/STRUCTURE.md)** ·
-**[Release notes](docs/RELEASE_NOTES.md)**
+live logs, a built-in code editor, and a local SQLite database — all on
+your phone, using your own CPU, RAM, storage, and internet.
+
+<p align="center">
+  <strong><a href="https://github.com/J4K-iTeach/LeafHost/releases/tag/leafhost-latest">Download LeafHost</a></strong>
+  · <a href="CHANGELOG.md">Changelog</a>
+  · <a href="docs/STRUCTURE.md">Project structure</a>
+  · <a href="docs/RELEASE_NOTES.md">Release notes</a>
+</p>
 
 ## Screenshots
 
-<table>
-  <tr>
-    <td width="20%" align="center"><img src="docs/assets/screenshots/1-home.png" width="100%" alt="LeafHost Home"><br><strong>Home</strong></td>
-    <td width="20%" align="center"><img src="docs/assets/screenshots/2-bots.png" width="100%" alt="LeafHost My Bots"><br><strong>Bots</strong></td>
-    <td width="20%" align="center"><img src="docs/assets/screenshots/3-logs.png" width="100%" alt="LeafHost Live Logs"><br><strong>Logs</strong></td>
-    <td width="20%" align="center"><img src="docs/assets/screenshots/4-database.png" width="100%" alt="LeafHost Database"><br><strong>Database</strong></td>
-    <td width="20%" align="center"><img src="docs/assets/screenshots/5-settings.png" width="100%" alt="LeafHost Settings"><br><strong>Settings</strong></td>
-  </tr>
-</table>
+<p align="center">
+  <img src="docs/assets/screenshots/1-home.png" width="180" alt="LeafHost Home — phone status and My Bots">
+  <img src="docs/assets/screenshots/2-bots.png" width="180" alt="LeafHost My Bots">
+  <img src="docs/assets/screenshots/3-logs.png" width="180" alt="LeafHost Live Logs">
+  <img src="docs/assets/screenshots/4-database.png" width="180" alt="LeafHost Database">
+  <img src="docs/assets/screenshots/5-settings.png" width="180" alt="LeafHost Settings">
+</p>
+
+<p align="center"><sub>Home · Bots · Live Logs · Database · Settings</sub></p>
 
 ## Why LeafHost?
 
