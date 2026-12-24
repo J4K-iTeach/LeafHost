@@ -3496,12 +3496,13 @@ public class MainActivity extends Activity {
         lp.topMargin = dp(12);
         c.setLayoutParams(lp);
         c.addView(text("PERFORMANCE", 12, Ui.accent(), true));
-        c.addView(settingSwitch("Hypersonic performance",
-                "Concurrent updates, bigger connection pools, faster logs. "
-                + "Off = Balanced (less battery/heat). Applies to bots on "
-                + "next start; log pipeline applies immediately.",
-                "perf_hypersonic", true, v -> showTab(TAB_SETTINGS)));
-        c.addView(statusRow("Mode", Perf.label(this), Perf.hyper(this)));
+        c.addView(pad(text("Hypersonic performance is built into the "
+                + "system and always on: concurrent updates, bigger "
+                + "connection pools, faster logs and instant response, "
+                + "tuned to stay stable on this phone. There is no "
+                + "Balanced mode to switch to.", 12, Ui.muted(this),
+                false), 0, 6, 0, 0));
+        c.addView(statusRow("Mode", Perf.label(this), true));
         c.addView(statusRow("CPU cores available",
                 String.valueOf(Perf.cpuCores()), true));
         c.addView(statusRow("Anti-spam protection",

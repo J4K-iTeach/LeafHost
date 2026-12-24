@@ -301,7 +301,7 @@ def _flush_logs():
         # Accumulate briefly so identical spam coalesces into one (xN)
         # line instead of many small batches; an ERROR wakes the
         # flusher immediately instead of waiting out the window.
-        _log_wake.wait(0.05)
+        _log_wake.wait(0.025)
         _log_wake.clear()
         batch = []
         with _log_queue_lock:
@@ -320,6 +320,16 @@ def _flush_logs():
 def _emit(callback, bot_id, level, message):
     global _log_flusher_started
     message = str(message)
+    # Clean logs: the PTB create_task warning is template noise (fixed
+    # in current templates); never show it, even for older bots.
+    if "Tasks created via" in message and "create_task" in message:
+        return
+    # Library warnings are WARN, never ERROR, whatever stream they
+    # arrived on (stderr used to make every warning look like a crash).
+    if level == "ERROR" and ("Warning:" in message
+                              or "PTBUserWarning" in message
+                              or "DeprecationWarning" in message):
+        level = "WARN"
     # Telegram Conflict storm guard for existing bots too (templates have
     # their own concise handler): another instance polling the same token
     # must not flood the log with the same error dozens of times.

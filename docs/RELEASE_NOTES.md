@@ -2,7 +2,7 @@
   <img src="https://raw.githubusercontent.com/J4K-iTeach/LeafHost/main/docs/assets/banner.svg" alt="LeafHost — run your bots locally on your phone" width="100%">
 </p>
 
-# LeafHost V0.6.5
+# LeafHost V0.6.6
 
 **Local bot hosting for Android.** LeafHost runs Telegram and Discord
 bots directly on your phone — no cloud server, no account, and no
@@ -22,12 +22,10 @@ monthly fee. Your code, databases, and tokens stay on your device.
 
 | Area | Change |
 |---|---|
-| Simpler app | Website/domain hosting and Alerts have been removed completely — from the app, Settings, and the relay. |
-| pip | Packages installed from the textbox, Quick Install, or `requirements.txt` now appear in **INSTALLED FOR THIS BOT** immediately, without leaving the screen. |
-| pip textbox | Install several packages at once (`pyrogram telethon`), paste a full `pip install ...` line, use version specs such as `name >= 1.0`, or install from a direct `.whl` link. |
-| Database | Reorganized into Tables, Query Console (query, Run, and result together), Manage Database, project files, and backups. |
-| Settings | Reorganized into grouped cards: General, Performance, 24/7 Running, App, About, LeafHost ID, Backup, Report a Bug, and Privacy & Legal. |
-| Documentation | Fixed the banner image and screenshot layout in the README and in these release notes. |
+| Hypersonic built in | Hypersonic performance is now part of the system and always on. The Settings toggle and Balanced mode are removed. |
+| Faster response | Shorter connect/pool timeouts with fast retry, 64 concurrent Telegram updates, a faster outgoing rate gate, 0.25-second per-user cooldown, snappier Python thread switching, and faster live-log refresh. |
+| Clean first startup | The Telegram template no longer prints the PTBUserWarning on start. Library warnings are filtered in templates and shown as WARN, never ERROR, in Live Logs. |
+| Stability | Connection pools and concurrency are tuned for stable response on mid-range phones instead of maximum numbers that cause thrashing. |
 
 ## Key Features
 

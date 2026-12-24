@@ -12,6 +12,20 @@ different date is stated, the versions below were prepared on **2026-12-22**.
 > phone; a successful CI build is not, by itself, proof that every change
 > works correctly on a real device.
 
+## V0.6.6 — 2026-12-24
+
+### Changed
+
+- **Hypersonic is built in and always on.** The Settings toggle and
+  Balanced mode are removed; performance tuning is part of the system.
+- **Faster, more stable response.** Shorter Telegram connect/pool
+  timeouts with fast retry, 64 concurrent updates, deque-based rate
+  gate (28/second under Telegram's limit), 0.25-second per-user
+  cooldown, faster Python thread switching and live-log refresh.
+- **Clean template first startup.** Telegram template stop watcher uses
+  `asyncio.create_task` (no PTBUserWarning), templates filter library
+  warnings, and the runner shows warnings as WARN, never ERROR.
+
 ## V0.6.5 — 2026-12-24
 
 ### Removed

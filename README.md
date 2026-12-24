@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/J4K-iTeach/LeafHost/releases/tag/leafhost-latest"><img src="https://img.shields.io/badge/download-latest%20APK-brightgreen" alt="Download the latest APK"></a>
-  <a href="https://github.com/J4K-iTeach/LeafHost/releases/tag/leafhost-latest"><img src="https://img.shields.io/badge/version-0.6.5-brightgreen" alt="Version 0.6.5"></a>
+  <a href="https://github.com/J4K-iTeach/LeafHost/releases/tag/leafhost-latest"><img src="https://img.shields.io/badge/version-0.6.6-brightgreen" alt="Version 0.6.6"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Android-8%2B%20(API%2026)-green" alt="Android 8+ (API 26)">
   <img src="https://img.shields.io/badge/ABI-all%20architectures-lightgrey" alt="All architectures: arm64-v8a, armeabi-v7a, x86, x86_64, universal">
