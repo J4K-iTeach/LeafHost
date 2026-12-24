@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.png" alt="LeafHost — run your bots locally on your phone" width="100%">
+  <img src="docs/assets/banner.svg" alt="LeafHost — run your bots locally on your phone" width="100%">
 </p>
 
 <p align="center">
@@ -26,15 +26,15 @@ your phone, using your own CPU, RAM, storage, and internet.
 
 ## Screenshots
 
-<p align="center">
-  <img src="docs/assets/screenshots/1-home.png" width="180" alt="LeafHost Home — phone status and My Bots">
-  <img src="docs/assets/screenshots/2-bots.png" width="180" alt="LeafHost My Bots">
-  <img src="docs/assets/screenshots/3-logs.png" width="180" alt="LeafHost Live Logs">
-  <img src="docs/assets/screenshots/4-database.png" width="180" alt="LeafHost Database">
-  <img src="docs/assets/screenshots/5-settings.png" width="180" alt="LeafHost Settings">
-</p>
-
-<p align="center"><sub>Home · Bots · Live Logs · Database · Settings</sub></p>
+<table>
+  <tr>
+    <td width="20%" align="center" valign="top"><img src="docs/assets/screenshots/1-home.png" width="100%" alt="LeafHost Home — phone status and My Bots"><br><strong>Home</strong></td>
+    <td width="20%" align="center" valign="top"><img src="docs/assets/screenshots/2-bots.png" width="100%" alt="LeafHost My Bots"><br><strong>Bots</strong></td>
+    <td width="20%" align="center" valign="top"><img src="docs/assets/screenshots/3-logs.png" width="100%" alt="LeafHost Live Logs"><br><strong>Live Logs</strong></td>
+    <td width="20%" align="center" valign="top"><img src="docs/assets/screenshots/4-database.png" width="100%" alt="LeafHost Database"><br><strong>Database</strong></td>
+    <td width="20%" align="center" valign="top"><img src="docs/assets/screenshots/5-settings.png" width="100%" alt="LeafHost Settings"><br><strong>Settings</strong></td>
+  </tr>
+</table>
 
 ## Why LeafHost?
 
