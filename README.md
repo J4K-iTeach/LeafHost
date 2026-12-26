@@ -10,12 +10,22 @@
   <img src="https://img.shields.io/badge/ABI-all%20architectures-lightgrey" alt="All architectures: arm64-v8a, armeabi-v7a, x86, x86_64, universal">
 </p>
 
-<p align="center"><strong>Run Telegram and Discord bots on your own phone — no cloud hosting bill, no login.</strong></p>
+<p align="center"><strong>Professional local bot hosting for Android — your phone is the server.</strong></p>
 
-LeafHost is a local bot-hosting app for Android. Create or import a bot,
-install its packages in-app, press **Start**, and monitor it with formal
-live logs, a built-in code editor, and a local SQLite database — all on
-your phone, using your own CPU, RAM, storage, and internet.
+LeafHost is a local bot-hosting platform for Android that runs Telegram
+and Discord bots directly on your own device. Create a bot from a ready
+template or import an existing structured project, install its packages
+in-app, and press **Start** — LeafHost handles the runtime, 24/7
+keep-alive, crash recovery, formal live logs, a built-in code editor,
+and a local SQLite database, all powered by your phone's own CPU, RAM,
+storage, and internet connection.
+
+There is no cloud server to rent, no account to register, and no
+monthly fee. Your source code, databases, and bot tokens remain in
+app-private storage on your device, and performance is governed by the
+built-in Smart + Hypersonic system, which scales power to your battery,
+charging state, and phone temperature for fast, stable responses —
+including with the screen off.
 
 <p align="center">
   <strong><a href="https://github.com/J4K-iTeach/LeafHost/releases/tag/leafhost-latest">Download LeafHost</a></strong>
