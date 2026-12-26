@@ -73,36 +73,36 @@ them, use Force Stop, the phone is switched off or out of battery, or there
 is no internet. If your bot must answer while your phone is off, use cloud
 hosting.
 
-### Hypersonic performance — spam-proof local hosting
+### Smart + Hypersonic performance
 
-Bots run on your own device, so LeafHost uses its CPU/RAM directly and is
-built to keep working when users spam commands:
+Performance is part of the LeafHost system itself — there is no mode to
+switch. A Smart governor reads battery level, charging state, phone
+temperature, CPU cores, and RAM, then scales the Hypersonic tuning to
+the maximum your device can sustain:
 
-- **Concurrent handling:** the Telegram Python template processes up to
-  128 updates in parallel (`concurrent_updates`) with a 32-connection
-  keep-alive pool; Telegraf templates use a keep-alive agent with the same
-  pool size; Discord templates use minimal gateway intents.
-- **Per-user anti-spam cooldown** (one answer per user per 0.5s) plus an
-  outgoing rate gate in the Telegram template, so a spam burst cannot
-  hammer the Telegram/Discord APIs into a flood-wait ban.
-- **Spam-proof logs:** identical lines coalesce into a repeat count
-  (`message (x1000)`), unique-line floods are sampled per bot with a
-  summary line, ERROR lines are never sampled away, file writes are
-  buffered and asynchronous, and the Live Logs UI re-renders at most
-  about 4 times per second. A bot printing in a tight loop no longer
-  freezes the app, fills storage, or gets stopped by a flood guard.
-- **Tuned runtimes:** Python thread-switch/GC tuning and batched log
-  bridging, Node heap sized to your phone's RAM with a larger libuv
-  thread pool, SQLite WAL + cache tuning in templates.
-- **Settings > Performance:** Hypersonic (default) or Balanced
-  (less battery/heat). Home shows CPU cores, LeafHost RAM use and
-  thermal state, with a warning when the phone is hot or nearly flat.
+- **Boost** — charging and cool: up to 64 concurrent Telegram updates,
+  a 32-connection keep-alive pool, and the fastest log refresh.
+- **Normal** — everyday use: up to 48 concurrent updates and a
+  24-connection pool, balanced for battery life.
+- **Eco** — severe heat or battery at or below 15% while not charging:
+  up to 24 concurrent updates and a 16-connection pool. Bots keep
+  running; only parallel capacity is reduced, so replies are not
+  delayed and Android thermal throttling is avoided.
 
-Your phone's CPU, RAM, battery, heat and
-internet connection are the ceiling, and Telegram (about 30
-messages/second per bot) and Discord enforce their own API rate limits
-no matter where the bot runs. LeafHost queues and cools down under those
-limits instead of crashing or getting banned.
+Anti-spam protection (a 0.25-second per-user cooldown plus log
+coalescing, where identical lines combine into a repeat count) is an
+enable toggle in **Settings > Performance**, on by default. An outgoing
+rate gate keeps Telegram bots under the platform limit of about
+30 messages per second, Discord templates use minimal gateway intents,
+and runtimes are tuned per device: Python thread switching, a Node heap
+sized to your RAM, and SQLite WAL in templates. Screen-off running is
+protected by a foreground service, CPU wake and Wi-Fi locks, and a
+60-second watchdog.
+
+Your phone's CPU, RAM, battery, heat, and internet connection remain
+the ceiling, and Telegram and Discord enforce their own API rate limits
+no matter where a bot runs. LeafHost queues under those limits instead
+of crashing or triggering flood-wait restrictions.
 
 ## Features
 
@@ -116,7 +116,7 @@ limits instead of crashing or getting banned.
 | Env editor | `KEY=VALUE` secrets editor in app-private storage; values are masked in logs |
 | Live logs | Formal single format `HH:mm:ss LEVEL message` (bot-printed timestamps/levels are normalised, never duplicated), per-bot and All views with bot names, coloured INFO/OK/MSG/DB/WARN/ERROR levels, All/Errors/Warnings filters, auto-scroll, pause, search, **Copy error** (latest error block with bot, version and recent context, secrets masked), copy all, share, clear, capped buffer with file rotation |
 | Local database | Per-bot SQLite database (`data.db`), table list with row counts, **row editor** (insert/edit/delete individual rows with type-aware fields and automatic backup), read-only SELECT console, **import** `.db` / `.sqlite` / `.sqlite3` (header + integrity validated, preview, auto-backup of previous, last 3 kept, restore) or `.sql` dump (one transaction), keep extra databases under their own name or in `data/`, export `<bot>-data.db` (WAL checkpointed); **delete database**, delete/clear table, integrity check and vacuum/optimize, each with automatic backup and stop-first confirmation |
-| Performance | Hypersonic/Balanced mode, concurrent update handling, per-user anti-spam cooldowns, rate gate under Telegram/Discord API limits, spam-proof coalescing logs, RAM-sized Node heap, thermal/battery governor on Home |
+| Performance | Smart + Hypersonic governor (Boost / Normal / Eco by battery, charging and temperature), concurrent update handling, anti-spam toggle, rate gate under Telegram/Discord API limits, coalescing logs, RAM-sized Node heap, screen-off wake/Wi-Fi locks and 60-second watchdog |
 | Runtime stability | Foreground service, **enforced stop** (Python loops/long sleeps that ignore stop are interrupted within seconds; Node timers cleared and stop hooks awaited), **instant smart restart** (V0.5.1: event-driven restart as soon as the old instance confirms it has stopped, adaptive forced stop for code that ignores the stop flag, and a cached token scan so restart does not rescan unchanged source; phone confirmation still pending), single-instance restart, crash capture with copyable error, auto-restart with backoff, scheduled restart, rate-limited log pipeline, 24/7 desired-state resume (swipe-close, update, reboot), watchdog, keep-awake and auto-start on by default |
 | Backup | Auto/manual backup of bot code and manifests to a folder you choose (Storage Access Framework, persisted permission) that **survives uninstall**, with restore offered on reinstall; plus per-bot **export/share** to `Downloads/LeafHost` with a manifest and restore from import. Env secrets are excluded unless you explicitly enable including them (off by default); a factory reset wipes the backup folder too |
 | Permissions onboarding | Guided setup for notifications, battery **unrestricted**, foreground service, backup folder and boot auto-start, each with live status and an Allow action |
