@@ -1,6 +1,6 @@
 # LeafHost Terms of Use (V0.6.0)
 
-Powered by J4K iTeach, Inc.
+Powered by J4K iTeach
 
 ## Local hosting
 

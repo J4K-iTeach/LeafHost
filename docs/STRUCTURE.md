@@ -209,4 +209,4 @@ The following are private and are **never** published here:
 
 ---
 
-Powered by **J4K iTeach, Inc.**
+Powered by **J4K iTeach**

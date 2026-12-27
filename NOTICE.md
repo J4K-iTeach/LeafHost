@@ -1,7 +1,7 @@
 # Third-Party Notices
 
 LeafHost itself is licensed under the [MIT License](LICENSE)
-(© J4K iTeach, Inc.). It bundles or embeds the third-party components below,
+(© J4K iTeach). It bundles or embeds the third-party components below,
 each under its own license. This file is a summary for convenience — the
 upstream license texts govern.
 
@@ -69,4 +69,4 @@ with or endorsed by them.
 
 ---
 
-Powered by J4K iTeach, Inc.
+Powered by J4K iTeach

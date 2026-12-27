@@ -1,6 +1,6 @@
 # LeafHost Privacy Policy (V0.6.0)
 
-Powered by J4K iTeach, Inc.
+Powered by J4K iTeach
 
 ## No login, device identity
 

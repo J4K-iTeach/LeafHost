@@ -26,4 +26,4 @@ Local-first. Bot tokens and env secrets never leave the phone. Disclosed activit
 PLEASE NOTE
 LeafHost is beta software. It is not 24/7 cloud hosting: bots stop if the phone is off, out of battery or offline. Requires Android 8+ on a 64-bit ARM phone.
 
-Powered by J4K iTeach, Inc.
+Powered by J4K iTeach

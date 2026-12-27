@@ -452,4 +452,4 @@ components and their licenses are listed in [NOTICE.md](NOTICE.md).
 
 ---
 
-<p align="center"><strong>Powered by J4K iTeach, Inc.</strong></p>
+<p align="center"><strong>Powered by J4K iTeach</strong></p>

@@ -3607,7 +3607,7 @@ public class MainActivity extends Activity {
                 + " · Python " + BuildConfig.PYTHON_VERSION
                 + " · APK ABIs: " + BuildConfig.LEAFHOST_ABIS,
                 13, Ui.muted(this), false));
-        about.addView(text("Local bot hosting on your phone.\nPowered by J4K iTeach, Inc.",
+        about.addView(text("Local bot hosting on your phone.\nPowered by J4K iTeach",
                 13, Ui.muted(this), false));
         about.addView(pad(text("Python with pip, Node.js + TypeScript with npm, "
                 + "Java with Maven, PHP with Composer, prebuilt Go binaries. "
@@ -4419,7 +4419,7 @@ public class MainActivity extends Activity {
             + "Moderation commands and live logs (V0.4.7): to investigate reports and enforce the rules, the Owner and Moderators may request a bot's file list (names and sizes only), view a bot file, request recent logs, and start, stop, or restart a bot remotely; only the Owner may edit a bot file remotely, and every remote edit keeps a backup copy on your phone and is recorded in your activity log. While a bot is running, its recent log lines (secrets masked, at most 100 lines per minute) are sent to the safety service so moderators can follow live logs. Environment secrets, installed packages, and databases are always excluded from file lists, file viewing, and remote edits, and secrets are masked in uploaded file content and logs.\n\n"
                         + "Never collected: bot tokens, passwords, private chats, contacts, or location. Network traffic goes to the services your bots use, to package registries when you install packages, and to the optional update check.\n\n"
             + "Backup: if you choose a backup folder, your backup file is written there and survives uninstalling the app. A factory reset or deleting that folder destroys it. On-device activity is capped and may be cleared; safety-service information is retained only while needed for safety and audit purposes. LeafHost is not intended for children under 13, or the minimum age in your country.\n\n"
-            + "Powered by J4K iTeach, Inc.\n\n";
+            + "Powered by J4K iTeach\n\n";
 
     private static final String TERMS_TEXT =
             "LeafHost Terms of Use (V0.6.5)\n\n"
@@ -4429,7 +4429,7 @@ public class MainActivity extends Activity {
             + "Enforcement: violations may result in a warning, a temporary suspension, or a permanent ban from the platform. For platform safety, content and activity may be reviewed by LeafHost moderators. You may appeal through J4K iTeach support using your LeafHost ID.\n\n"
             + "Moderation and encryption: as described in the Privacy Policy, activity information and reported bot files may be reviewed by LeafHost moderators, moderators may request file lists, file views and logs and may start, stop or restart a bot remotely (only the Owner may edit a bot file remotely, with an on-device backup), and recent masked log lines of running bots are sent to the safety service, while environment secrets never leave your phone. Data is encrypted in transit and at rest; LeafHost is not end-to-end private from platform moderation.\n\n"
                         + "Backups survive uninstalling the app only in your chosen folder; a factory reset removes them. LeafHost is provided as-is, without warranty, and liability is limited to the maximum extent permitted by law. Updates may change features and these terms, and material changes will be disclosed in the app.\n\n"
-            + "Powered by J4K iTeach, Inc.\n\n";
+            + "Powered by J4K iTeach\n\n";
 
     // ------------------------------------------------------------------ results
 

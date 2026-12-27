@@ -535,4 +535,4 @@ First public beta.
 
 ---
 
-Powered by **J4K iTeach, Inc.**
+Powered by **J4K iTeach**
